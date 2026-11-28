@@ -44,6 +44,7 @@ const state = {
   aiBusy: false,
   viewDevice: null,
   posts: {},
+  postPlan: {},
   post: null,
   postBusy: false,
 };
@@ -216,6 +217,10 @@ async function ensureLibrary() {
         } catch {}
       }
       refreshCurrentPost();
+      try {
+        const pp = await gh(`/repos/${state.libraryFull}/contents/post-plan.json`, { auth: false });
+        state.postPlan = JSON.parse(b64dec(pp.content)) || {};
+      } catch { state.postPlan = {}; }
     } catch { state.libraryReady = false; }
   } else {
     state.libraryReady = false;
@@ -382,7 +387,8 @@ async function ensureUpcomingPosts() {
     const skill = await getSkillBody();
     const sys = buildPostSystemPrompt(skill.body);
     for (const ym of missing) {
-      const recipe = pickRecipeForMonth(ym);
+      const planned = (state.postPlan || {})[ym];
+      const recipe = (planned && state.recipes.find(r => r.id === planned)) || pickRecipeForMonth(ym);
       if (!recipe) break;
       const text = await aiChat(sys,
         'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
@@ -869,6 +875,84 @@ window.App = {
     }
   },
 
+  /* 🗓️ Monats-Planung: Admin wählt pro Monat (aktuell + 2 Folgemonate) sein Lieblingsrezept */
+  openPostPlan() {
+    if (!state.isOwner) { alert('Nur der Besitzer kann den Monats-Plan anpassen.'); return; }
+    const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
+    App.openModal(`
+      <h3>🗓️ Monats-Planung – Lieblingsrezepte</h3>
+      <div class="hint">Wähle pro Monat das Rezept, das die KI für den Monats-Post verwenden soll. „Automatisch“ = Rotation durch die Bibliothek. Mit 🔄 wird der Post des Monats sofort mit dem gewählten Rezept neu erstellt.</div>
+      ${months.map(ym => {
+        const existing = (state.posts || {})[ym];
+        const sel = (state.postPlan || {})[ym] || (existing && existing.recipeId) || '';
+        return `<div class="field" style="display:flex;gap:10px;align-items:center">
+          <label style="min-width:120px;margin:0">${esc(fmtMonth(ym))}${existing ? ' ✅' : ''}</label>
+          <select id="plan-sel-${ym}" style="flex:1">
+            <option value="">🤖 Automatisch (Rotation)</option>
+            ${state.recipes.map(r => `<option value="${esc(r.id)}" ${sel === r.id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}
+          </select>
+          <button class="btn small" id="plan-regen-${ym}" title="Post für diesen Monat mit gewähltem Rezept neu erstellen" onclick="App.regenMonth('${ym}')">🔄</button>
+        </div>`;
+      }).join('')}
+      <div id="plan-status" class="status"></div>
+      <div id="plan-error" class="error"></div>
+      <div class="actions">
+        <button class="btn" onclick="App.closeModal()">Schließen</button>
+        <button class="btn primary" onclick="App.savePostPlan()">💾 Plan speichern</button>
+      </div>
+    `);
+  },
+
+  async savePostPlan() {
+    const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
+    const plan = {};
+    for (const ym of months) {
+      const el = $('#plan-sel-' + ym);
+      if (el && el.value) plan[ym] = el.value;
+    }
+    $('#plan-error').textContent = '';
+    $('#plan-status').innerHTML = '<span class="spinner"></span>Plan wird gespeichert …';
+    try {
+      await putFile(state.libraryFull, 'post-plan.json', JSON.stringify(plan, null, 2), 'Monats-Plan (Lieblingsrezepte) gespeichert');
+      state.postPlan = plan;
+      App.closeModal();
+      App.render();
+      ensureUpcomingPosts(); // fehlende Monate jetzt mit den geplanten Rezepten erstellen
+    } catch (e) {
+      $('#plan-error').textContent = 'Fehler: ' + e.message;
+      $('#plan-status').textContent = '';
+    }
+  },
+
+  async regenMonth(ym) {
+    const sel = $('#plan-sel-' + ym);
+    const rid = sel ? sel.value : '';
+    const recipe = (rid && state.recipes.find(r => r.id === rid)) || pickRecipeForMonth(ym);
+    if (!recipe) { $('#plan-error').textContent = 'Kein Rezept verfügbar.'; return; }
+    $('#plan-error').textContent = '';
+    $('#plan-status').innerHTML = '<span class="spinner"></span>Post für ' + esc(fmtMonth(ym)) + ' wird mit „' + esc(recipe.title) + '“ neu erstellt …';
+    const btn = $('#plan-regen-' + ym); if (btn) btn.disabled = true;
+    try {
+      const skill = await getSkillBody();
+      const text = await aiChat(buildPostSystemPrompt(skill.body),
+        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
+      state.posts = state.posts || {};
+      state.posts[ym] = {
+        month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
+        title: 'Rezept des Monats: ' + recipe.title,
+        text, created: ((state.posts[ym] || {}).created || nowISO()), updated: nowISO(),
+      };
+      await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post ' + ym + ' neu erstellt: ' + recipe.title);
+      refreshCurrentPost();
+      $('#plan-status').textContent = '✅ Post für ' + fmtMonth(ym) + ' neu erstellt (' + recipe.title + ').';
+      App.render();
+    } catch (e) {
+      $('#plan-error').textContent = 'Fehler: ' + e.message;
+      $('#plan-status').textContent = '';
+    }
+    if (btn) btn.disabled = false;
+  },
+
   async copyText(id) {
     const r = state.recipes.find(x => x.id === id);
     if (!r) return;
@@ -960,6 +1044,7 @@ function viewStart() {
       <div class="no-print" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
         ${p.recipeId ? `<button class="btn primary" onclick="App.openRecipe('${esc(p.recipeId)}')">📖 Zum Rezept</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-edit" onclick="App.openPostEditor()">✏️ Post überarbeiten</button>` : ''}
+        ${state.isOwner ? `<button class="btn small" id="btn-post-plan" onclick="App.openPostPlan()">🗓️ Lieblingsrezepte (3 Monate)</button>` : ''}
       </div>
       ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Neue Monats-Posts (aktueller + die nächsten 2 Monate) werden gerade mit der KI erstellt …</div>' : ''}
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
