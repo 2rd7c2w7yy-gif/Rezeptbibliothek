@@ -466,19 +466,71 @@ async function compressImageB64(dataUrl, maxW = 1400, quality = 0.8) {
 
 /* Generiert das Food-Foto per KI (DALL-E 3, optionaler OpenAI-Key) und speichert es
    komprimiert als images/post-<Monat>.jpg im öffentlichen Bibliotheks-Repo. */
+function bufToB64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/* Mistral-eigene Bildgenerierung: Agents-API + eingebautes image_generation-Tool (FLUX) –
+   funktioniert mit dem vorhandenen Mistral-Key (kein zweiter Key nötig). */
+const MISTRAL_IMG_AGENT_KEY = 'rb_mistral_img_agent';
+async function mistralImageAgentId() {
+  const cached = localStorage.getItem(MISTRAL_IMG_AGENT_KEY);
+  if (cached) return cached;
+  const agent = await mistral('/v1/agents', { method: 'POST', body: {
+    model: 'mistral-medium-latest',
+    name: 'RezeptBibliothek Food-Foto',
+    description: 'Generiert Food-Fotos im festen Profi-Fotografen-Stil.',
+    instructions: 'Whenever asked to create an image, call the image_generation tool exactly once and return only the generated image.',
+    tools: [{ type: 'image_generation' }],
+    completion_args: { temperature: 0.3, top_p: 0.95 },
+  }});
+  if (!agent?.id) throw new Error('Mistral: Agent konnte nicht erstellt werden.');
+  localStorage.setItem(MISTRAL_IMG_AGENT_KEY, agent.id);
+  return agent.id;
+}
+async function generateImageMistral(prompt) {
+  const agentId = await mistralImageAgentId();
+  const conv = await mistral('/v1/conversations', { method: 'POST', body: { inputs: 'Generate exactly one image: ' + prompt, stream: false, agent_id: agentId } });
+  let fileId = null;
+  for (const entry of (conv?.outputs || [])) {
+    for (const chunk of (entry?.content || [])) {
+      if (chunk && chunk.type === 'tool_file' && chunk.file_id) { fileId = chunk.file_id; break; }
+    }
+    if (fileId) break;
+  }
+  if (!fileId) throw new Error('Mistral image_generation lieferte keine Datei.');
+  const res = await fetch(MISTRAL + '/v1/files/' + fileId + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
+  if (!res.ok) throw new Error('Mistral files: ' + res.status + ' ' + res.statusText);
+  return 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
+}
+
+/* Generiert das Food-Foto per KI und speichert es komprimiert als images/post-<Monat>.jpg
+   im öffentlichen Bibliotheks-Repo. Primär: Mistral image_generation (FLUX, gleicher Key).
+   Fallback: OpenAI DALL·E 3 (optionaler Key). Ohne Bild-Key: '' (App zeigt Stock-Foto). */
 async function generatePostImage(ym, recipe) {
-  if (!state.openaiKey) return '';
   const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
-  const res = await fetch('https://api.openai.com/v1/images/generations', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + state.openaiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'dall-e-3', prompt, n: 1, size: '1792x1024', response_format: 'b64_json' }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error('OpenAI: ' + (data?.error?.message || res.status + ' ' + res.statusText));
-  const b64 = data?.data?.[0]?.b64_json;
-  if (!b64) throw new Error('OpenAI: keine Bilddaten in der Antwort.');
-  const small = await compressImageB64('data:image/jpeg;base64,' + b64);
+  let dataUrl = null;
+  if (state.mistralKey) {
+    try { dataUrl = await generateImageMistral(prompt); }
+    catch (e) { console.warn('Mistral image_generation fehlgeschlagen (Fallback OpenAI/Stock):', e.message); }
+  }
+  if (!dataUrl && state.openaiKey) {
+    const res = await fetch('https://api.openai.com/v1/images/generations', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + state.openaiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'dall-e-3', prompt, n: 1, size: '1792x1024', response_format: 'b64_json' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error('OpenAI: ' + (data?.error?.message || res.status + ' ' + res.statusText));
+    const b64 = data?.data?.[0]?.b64_json;
+    if (!b64) throw new Error('OpenAI: keine Bilddaten in der Antwort.');
+    dataUrl = 'data:image/jpeg;base64,' + b64;
+  }
+  if (!dataUrl) return '';
+  const small = await compressImageB64(dataUrl);
   const path = 'images/post-' + ym + '.jpg';
   await putFileB64(state.libraryFull, path, small, 'KI-Food-Foto ' + ym + ': ' + recipe.title);
   return path;
@@ -937,7 +989,7 @@ window.App = {
         <div class="hint">Key erstellen: <a href="https://console.mistral.ai" target="_blank" rel="noopener">console.mistral.ai</a> → API Keys. Wird nur an api.mistral.ai gesendet.</div>
       </div>
       <div class="field">
-        <label>OpenAI API-Key (optional – nur für KI-generierte Food-Fotos der Monats-Posts, gleicher Profi-Stil)</label>
+        <label>OpenAI API-Key (optional – nur Fallback für Food-Fotos; primär nutzt die App Mistral image_generation mit deinem Mistral-Key)</label>
         <input id="openai-key" type="password" value="${esc(state.openaiKey)}" placeholder="sk-…">
         <div class="hint">Key erstellen: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a> → Create new secret key. Wird nur an api.openai.com gesendet. Ohne Key werden die Post-Fotos als Stock-Fotos geladen. Kosten: ca. 0,04–0,08 $ pro Bild (DALL·E 3).</div>
       </div>
@@ -973,7 +1025,7 @@ window.App = {
         </select></div>
       <div class="field"><label>Food-Foto (optional)</label>
         <input id="post-imgurl" value="${esc(p.imageUrl || '')}" placeholder="eigene Bild-URL – überschreibt die automatische Auswahl">
-        <div class="hint">Leer lassen = automatisch: mit OpenAI-Key (Einstellungen) wird das Foto von der KI im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
+        <div class="hint">Leer lassen = automatisch: mit Mistral-Key (bzw. optional OpenAI-Key als Fallback) wird das Foto von der KI (FLUX/DALL·E) im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
       <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
         <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
         <div class="hint" id="post-count"></div></div>
