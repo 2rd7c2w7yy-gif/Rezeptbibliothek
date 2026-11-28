@@ -452,6 +452,18 @@ const lockFor = p => { let h = 7; const s = (p.recipeId || '') + '|' + (p.month 
 
 /* Fixer Stil-Suffix, damit jedes Monats-Foto aussieht, als hätte IMMER derselbe
    Profi-Fotograf es aufgenommen (einheitlicher Look über alle Posts hinweg). */
+/* Erkennt die echte Farbe des Gerichts fürs Bild-Prompt (z. B. Limetten-Glasur = grün, nie rot) */
+function colorHint(recipe) {
+  const t = (recipe.title + ' ' + (recipe.markdown || '')).toLowerCase();
+  if (/limette|lime|zitrone|lemon/.test(t)) return 'the lime/lemon glaze and lime zest are BRIGHT FRESH GREEN (never red, pink or purple)';
+  if (/tomate|paprika|chili|erdbeere|himbeere|Johannisbeere|red berry/.test(t)) return 'red accents (tomato, chili, berries) are natural red';
+  if (/karotte|carrot|orange|kürbis|aprikose/.test(t)) return 'orange accents (carrot, pumpkin) are natural orange';
+  if (/spinat|basilikum|pesto|kresse|erbsen|brokkoli/.test(t)) return 'green herbs/vegetables are natural green';
+  if (/schoko|kakao|chocolate/.test(t)) return 'chocolate parts are dark brown';
+  return 'all ingredients in their true natural colors';
+}
+
+
 const PHOTO_STYLE = 'food photography by one single consistent professional photographer: editorial style, dark slate background, soft natural window light from the left, visible steam rising from the hot dish, shallow depth of field, 50 mm lens at a 45 degree angle, warm cinematic color grading, matte film look, appetizing Michelin-style plating, photorealistic, sharp focus on the food, no text, no people, no logos, no watermark, shot on a Canon EOS R5';
 
 async function compressImageB64(dataUrl, maxW = 1400, quality = 0.8) {
@@ -511,7 +523,7 @@ async function generateImageMistral(prompt) {
    im öffentlichen Bibliotheks-Repo. Primär: Mistral image_generation (FLUX, gleicher Key).
    Fallback: OpenAI DALL·E 3 (optionaler Key). Ohne Bild-Key: '' (App zeigt Stock-Foto). */
 async function generatePostImage(ym, recipe) {
-  const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
+  const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nCOLOR ACCURACY (CRITICAL): ' + colorHint(recipe) + '. Render every ingredient, glaze, topping and sauce in its TRUE natural color – never recolor the dish (e.g. a lime cheesecake has a GREEN glaze, never red).\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
   let dataUrl = null;
   if (state.mistralKey) {
     try { dataUrl = await generateImageMistral(prompt); }
