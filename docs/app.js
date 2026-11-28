@@ -343,10 +343,19 @@ async function reviewRecipe(markdown, device, skill) {
   return aiChat(sys, user);
 }
 
+/* Entfernt Geräte-Hinweise (Thermomix/TM6/TM7/Monsieur Cuisine/Lidl) aus Rezepttiteln –
+   alle Rezepte sind geräteunabhängig. */
+function cleanTitle(t) {
+  t = String(t || '');
+  t = t.replace(/\s*\([^)]*(thermomix|tm\s*6|tm\s*7|monsieur|lidl)[^)]*\)/gi, '');
+  t = t.replace(/\b(thermomix|tm\s*6(?:\s*\/\s*tm\s*7)?|monsieur\s+cuisine|lidl)\b\.?/gi, '');
+  t = t.replace(/\s{2,}/g, ' ').replace(/[\s\-–—:]+$/g, '').trim();
+  return t;
+}
 function extractTitle(markdown) {
   for (const line of markdown.split('\n')) {
     const t = line.trim();
-    if (t.startsWith('# ')) return t.slice(2).trim();
+    if (t.startsWith('# ')) return cleanTitle(t.slice(2).trim()) || 'Neues Rezept';
   }
   return 'Neues Rezept';
 }
@@ -645,6 +654,7 @@ window.App = {
 
   async saveRecipe(recipe) {
     if (!state.isOwner) { alert('Nur der Besitzer kann Rezepte erstellen/bearbeiten.'); return; }
+    recipe.title = cleanTitle(recipe.title) || recipe.title;
     recipe.updated = nowISO();
     if (!recipe.created) recipe.created = nowISO();
     if (!recipe.id) recipe.id = uid();
