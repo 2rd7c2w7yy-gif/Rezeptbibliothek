@@ -171,3 +171,18 @@ input, select, textarea { font: inherit; }
 .cat-btn .emoji { font-size: 28px; }
 .cat-btn.all { background: var(--accent); border-color: var(--accent); color: #fff; }
 .cat-btn.all:hover { background: var(--accent-dark); color: #fff; }
+
+/* ---------- Mobile: Kategorie/Gerät als Dropdown statt langer Liste ---------- */
+.mobile-only { display: none; }
+.side-select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: #fff; font-size: 14px; margin-bottom: 4px;
+}
+@media (max-width: 760px) {
+  .mobile-only { display: block; }
+  .desktop-only { display: none; }
+  .cat-btn { padding: 16px 12px; font-size: 16px; }
+  .cat-btn .emoji { font-size: 24px; }
+  .post-hero { padding: 18px 18px; }
+  .post-hero h1 { font-size: 23px; }
+}

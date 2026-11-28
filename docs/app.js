@@ -1022,10 +1022,21 @@ function viewShell() {
       ${groupsNav || '<div class="hint">Keine Gruppen.</div>'}
       ${newGroupBtn}
       <h3>Kategorie</h3>
-      ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
+      <select class="side-select mobile-only" onchange="App.setFilter('category', this.value)">
+        ${CATEGORIES.map(c => `<option value="${esc(c)}" ${state.filter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>
+      <div class="desktop-only">
+        ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
+      </div>
       <h3>Gerät</h3>
-      <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
-      ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
+      <select class="side-select mobile-only" onchange="App.setFilter('device', this.value)">
+        <option value="Alle" ${state.filter.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
+        ${DEVICES.map(d => `<option value="${d.id}" ${state.filter.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
+      </select>
+      <div class="desktop-only">
+        <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
+        ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
+      </div>
     </div>
     <div class="main" id="main">${viewMain()}</div>
   </div>`;
