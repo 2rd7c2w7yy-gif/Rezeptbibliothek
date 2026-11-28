@@ -302,7 +302,7 @@ window.App = {
   },
 
   nav(name) { location.hash = '#/' + name; },
-  setFilter(key, value) { state.filter[key] = value; App.renderList(); },
+  setFilter(key, value) { state.filter[key] = value; if (key === 'q') App.renderList(); else App.render(); },
   setDevice(id) { state.device = id; localStorage.setItem('rb_device', id); App.render(); },
 
   renderList() {
@@ -664,6 +664,11 @@ function viewShell() {
       <h3>Gruppen</h3>
       ${groupsNav || '<div class="hint">Keine Gruppen.</div>'}
       ${newGroupBtn}
+      <h3>Kategorie</h3>
+      ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
+      <h3>Gerät</h3>
+      <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
+      ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
     </div>
     <div class="main" id="main">${viewMain()}</div>
   </div>`;
@@ -712,13 +717,6 @@ function toolbarHtml() {
   return `
   <div class="toolbar no-print">
     <input type="search" placeholder="Suchen …" value="${esc(f.q)}" oninput="App.setFilter('q', this.value)">
-    <select onchange="App.setFilter('category', this.value)">
-      ${CATEGORIES.map(c => `<option ${f.category === c ? 'selected' : ''}>${c}</option>`).join('')}
-    </select>
-    <select onchange="App.setFilter('device', this.value)">
-      <option value="Alle" ${f.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
-      ${DEVICES.map(d => `<option value="${d.id}" ${f.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
-    </select>
   </div>`;
 }
 
