@@ -525,34 +525,57 @@ async function generateImageMistral(prompt) {
       } else throw e2;
     }
   }
-  // rekursiv nach tool_file/file_id suchen – egal in welchem Response-Schema (outputs/entries/messages/history)
-  const findFile = c => {
+  // rekursiv nach tool_file/file_id/image_url suchen – egal in welchem Response-Schema
+  const findFileRef = c => {
     let found = null;
     const walk = o => {
       if (!o || found) return;
       if (Array.isArray(o)) { o.forEach(walk); return; }
       if (typeof o === 'object') {
-        if (o.type === 'tool_file' && o.file_id) { found = o.file_id; return; }
-        if (typeof o.file_id === 'string' && /image|png|jpe?g/i.test(o.file_type || o.file_name || 'image')) { found = o.file_id; return; }
+        if (o.type === 'tool_file' && o.file_id) { found = { id: o.file_id }; return; }
+        if (o.type === 'image_url' && o.image_url && o.image_url.url) { found = { url: o.image_url.url }; return; }
+        if (typeof o.file_id === 'string' && /image|png|jpe?g/i.test(o.file_type || o.file_name || 'image')) { found = { id: o.file_id }; return; }
         Object.values(o).forEach(walk);
       }
     };
     walk(c);
     return found;
   };
-  let fileId = findFile(conv);
-  if (!fileId && conv?.conversation_id) { // ggf. kurz pollen, bis das image_generation-Tool fertig ist
-    for (let k = 0; k < 20 && !fileId; k++) {
+  const execErr = (conv?.outputs || []).find(o => o.type === 'tool.execution' && (o.error || o.status === 'failed'));
+  let ref = findFileRef(conv);
+  if (!ref && conv?.conversation_id) { // pollen, bis das image_generation-Tool fertig ist
+    for (let k = 0; k < 20 && !ref; k++) {
       await new Promise(r => setTimeout(r, 2000));
-      try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id)); } catch {}
-      if (!fileId) { try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id + '/messages')); } catch {} }
-      if (!fileId) { try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id + '/history')); } catch {} }
+      for (const suffix of ['', '/messages', '/history']) {
+        try { ref = findFileRef(await mistral('/v1/conversations/' + conv.conversation_id + suffix)); } catch {}
+        if (ref) break;
+      }
     }
   }
-  if (!fileId) throw new Error('image_generation lieferte keine Datei. Antwort: ' + JSON.stringify(conv).slice(0, 500));
-  const res = await fetch(MISTRAL + '/v1/files/' + fileId + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
-  if (!res.ok) throw new Error('files/content: ' + res.status + ' ' + res.statusText);
-  return 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
+  if (!ref) { // letzter Fallback: Datei-Liste nach generiertem Bild durchsuchen
+    try {
+      const files = await mistral('/v1/files');
+      const imgs = (files?.data || []).filter(f => /image_generated/i.test(f.file_name || '') || /^image\//.test(f.content_type || ''));
+      if (imgs.length) { imgs.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))); ref = { id: imgs[0].id }; }
+    } catch {}
+  }
+  if (!ref) {
+    throw new Error('image_generation lieferte keine Datei' +
+      (execErr ? ' (Tool-Fehler: ' + JSON.stringify(execErr.error || execErr.status || execErr).slice(0, 200) + ')' : '') +
+      '. Outputs: ' + JSON.stringify((conv?.outputs || []).map(o => o.type + (o.name ? ':' + o.name : ''))) +
+      ' – Antwort: ' + JSON.stringify(conv).slice(0, 400));
+  }
+  let dataUrl;
+  if (ref.url) {
+    const r = await fetch(ref.url);
+    if (!r.ok) throw new Error('Bild-URL: ' + r.status + ' ' + r.statusText);
+    dataUrl = 'data:image/png;base64,' + bufToB64(await r.arrayBuffer());
+  } else {
+    const res = await fetch(MISTRAL + '/v1/files/' + ref.id + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
+    if (!res.ok) throw new Error('files/content: ' + res.status + ' ' + res.statusText);
+    dataUrl = 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
+  }
+  return dataUrl;
 }
 
 /* Generiert das Food-Foto per KI und speichert es komprimiert als images/post-<Monat>.jpg
