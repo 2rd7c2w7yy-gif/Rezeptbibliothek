@@ -34,6 +34,7 @@ const state = {
   libraryFull: '',
   libraryReady: false,
   mistralKey: localStorage.getItem('mistral_key') || '',
+  openaiKey: localStorage.getItem('openai_key') || '',
   recipes: [],
   groups: [],
   route: parseRoute(),
@@ -176,6 +177,12 @@ async function putFile(full, path, content, message) {
   let sha;
   try { sha = (await gh(`/repos/${full}/contents/${path}`)).sha; } catch {}
   await gh(`/repos/${full}/contents/${path}`, { method: 'PUT', body: { message, content: b64enc(content), ...(sha ? { sha } : {}) } });
+}
+async function putFileB64(full, path, b64, message) {
+  if (!state.isOwner) throw new Error('Nur der Besitzer darf schreiben.');
+  let sha;
+  try { sha = (await gh(`/repos/${full}/contents/${path}`)).sha; } catch {}
+  await gh(`/repos/${full}/contents/${path}`, { method: 'PUT', body: { message, content: b64, ...(sha ? { sha } : {}) } });
 }
 async function deleteFile(full, path, message) {
   if (!state.isOwner) throw new Error('Nur der Besitzer darf löschen.');
@@ -398,6 +405,52 @@ function fallbackQuery(title) {
 }
 const lockFor = p => { let h = 7; const s = (p.recipeId || '') + '|' + (p.month || ''); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991; return h; };
 
+/* Fixer Stil-Suffix, damit jedes Monats-Foto aussieht, als hätte IMMER derselbe
+   Profi-Fotograf es aufgenommen (einheitlicher Look über alle Posts hinweg). */
+const PHOTO_STYLE = 'food photography by one single consistent professional photographer: editorial style, dark slate background, soft natural window light from the left, visible steam rising from the hot dish, shallow depth of field, 50 mm lens at a 45 degree angle, warm cinematic color grading, matte film look, appetizing Michelin-style plating, photorealistic, sharp focus on the food, no text, no people, no logos, no watermark, shot on a Canon EOS R5';
+
+async function compressImageB64(dataUrl, maxW = 1400, quality = 0.8) {
+  const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Bild nicht dekodierbar')); im.src = dataUrl; });
+  let w = img.naturalWidth, h = img.naturalHeight;
+  const s = Math.min(1, maxW / w);
+  w = Math.max(1, Math.round(w * s)); h = Math.max(1, Math.round(h * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(img, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', quality).split(',')[1];
+}
+
+/* Generiert das Food-Foto per KI (DALL-E 3, optionaler OpenAI-Key) und speichert es
+   komprimiert als images/post-<Monat>.jpg im öffentlichen Bibliotheks-Repo. */
+async function generatePostImage(ym, recipe) {
+  if (!state.openaiKey) return '';
+  const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
+  const res = await fetch('https://api.openai.com/v1/images/generations', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + state.openaiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'dall-e-3', prompt, n: 1, size: '1792x1024', response_format: 'b64_json' }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error('OpenAI: ' + (data?.error?.message || res.status + ' ' + res.statusText));
+  const b64 = data?.data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI: keine Bilddaten in der Antwort.');
+  const small = await compressImageB64('data:image/jpeg;base64,' + b64);
+  const path = 'images/post-' + ym + '.jpg';
+  await putFileB64(state.libraryFull, path, small, 'KI-Food-Foto ' + ym + ': ' + recipe.title);
+  return path;
+}
+async function generatePostImageSafe(ym, recipe) {
+  try { return (await generatePostImage(ym, recipe)) || ''; }
+  catch (e) { console.warn('KI-Food-Foto fehlgeschlagen (Fallback: Stock-Foto):', e.message); return ''; }
+}
+
+/* Fallback-Kette fürs Hero-Bild: KI-Bild/eigene URL -> Stock-Foto zum Gericht -> generisch -> ausblenden */
+window.postImgError = img => {
+  const fb = img.dataset.fb || '0';
+  if (fb === '0' && img.dataset.lf) { img.dataset.fb = '1'; img.src = img.dataset.lf; }
+  else if (fb === '1') { img.dataset.fb = '2'; img.src = 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42'; }
+  else img.style.display = 'none';
+};
+
 /* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
    und die nächsten zwei Monate erstellt, falls sie fehlen – damit auch nach längerer
    Pause immer ein aktueller Post auf der Startseite steht. Leser sehen den neuesten Post. */
@@ -422,6 +475,7 @@ async function ensureUpcomingPosts() {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
         text: stripFotoLine(raw), imageQuery: extractImageQuery(raw, recipe.title), imageUrl: '',
+        imageFile: await generatePostImageSafe(ym, recipe),
         created: nowISO(), updated: nowISO(),
       };
     }
@@ -808,6 +862,11 @@ window.App = {
         <input id="mistral-key" type="password" value="${esc(state.mistralKey)}" placeholder="sk-…">
         <div class="hint">Key erstellen: <a href="https://console.mistral.ai" target="_blank" rel="noopener">console.mistral.ai</a> → API Keys. Wird nur an api.mistral.ai gesendet.</div>
       </div>
+      <div class="field">
+        <label>OpenAI API-Key (optional – nur für KI-generierte Food-Fotos der Monats-Posts, gleicher Profi-Stil)</label>
+        <input id="openai-key" type="password" value="${esc(state.openaiKey)}" placeholder="sk-…">
+        <div class="hint">Key erstellen: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a> → Create new secret key. Wird nur an api.openai.com gesendet. Ohne Key werden die Post-Fotos als Stock-Fotos geladen. Kosten: ca. 0,04–0,08 $ pro Bild (DALL·E 3).</div>
+      </div>
       <div class="actions">
         <button class="btn" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn primary" onclick="App.saveSettings()">Speichern</button>
@@ -818,6 +877,8 @@ window.App = {
   saveSettings() {
     state.mistralKey = $('#mistral-key').value.trim();
     localStorage.setItem('mistral_key', state.mistralKey);
+    state.openaiKey = ($('#openai-key') ? $('#openai-key').value.trim() : state.openaiKey);
+    localStorage.setItem('openai_key', state.openaiKey);
     App.closeModal();
   },
 
@@ -825,8 +886,9 @@ window.App = {
 
   openPostEditor() {
     if (!state.isOwner) { alert('Nur der Besitzer kann den Monats-Post überarbeiten.'); return; }
-    const p = state.post || { month: currentYearMonth(), recipeId: '', recipeTitle: '', title: 'Rezept des Monats', text: '', imageQuery: '', imageUrl: '', created: nowISO(), updated: nowISO() };
+    const p = state.post || { month: currentYearMonth(), recipeId: '', recipeTitle: '', title: 'Rezept des Monats', text: '', imageQuery: '', imageUrl: '', imageFile: '', created: nowISO(), updated: nowISO() };
     $('#modal-root').dataset.imageQuery = p.imageQuery || '';
+    $('#modal-root').dataset.imageFile = p.imageFile || '';
     App.openModal(`
       <h3>✏️ Rezept des Monats – Post überarbeiten</h3>
       <div class="field"><label>Titel</label><input id="post-title" value="${esc(p.title)}"></div>
@@ -837,7 +899,7 @@ window.App = {
         </select></div>
       <div class="field"><label>Food-Foto (optional)</label>
         <input id="post-imgurl" value="${esc(p.imageUrl || '')}" placeholder="eigene Bild-URL – überschreibt die automatische Auswahl">
-        <div class="hint">Automatisch wird ein Profi-Foto zum Gericht gesucht (Suchbegriff: ${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Leer lassen = automatisch.</div></div>
+        <div class="hint">Leer lassen = automatisch: mit OpenAI-Key (Einstellungen) wird das Foto von der KI im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
       <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
         <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
         <div class="hint" id="post-count"></div></div>
@@ -868,6 +930,8 @@ window.App = {
         'Rezept: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
       $('#modal-root').dataset.imageQuery = extractImageQuery(raw, recipe.title);
       $('#post-text').value = stripFotoLine(raw);
+      const ym = (state.post && state.post.month) || currentYearMonth();
+      $('#modal-root').dataset.imageFile = await generatePostImageSafe(ym, recipe);
       $('#post-text').dispatchEvent(new Event('input'));
       $('#post-title').value = 'Rezept des Monats: ' + recipe.title;
       $('#post-status').textContent = 'Fertig – Text eingetragen. Wortzahl prüfen und speichern.';
@@ -895,6 +959,7 @@ window.App = {
         title, text,
         imageQuery: ($('#modal-root').dataset.imageQuery || prev.imageQuery || ''),
         imageUrl: ($('#post-imgurl') ? $('#post-imgurl').value.trim() : (prev.imageUrl || '')),
+        imageFile: ($('#modal-root').dataset.imageFile || prev.imageFile || ''),
         created: prev.created || nowISO(), updated: nowISO(),
       };
       state.posts = state.posts || {};
@@ -975,6 +1040,7 @@ window.App = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
         text: stripFotoLine(raw), imageQuery: extractImageQuery(raw, recipe.title), imageUrl: (state.posts[ym] || {}).imageUrl || '',
+        imageFile: (await generatePostImageSafe(ym, recipe)) || (state.posts[ym] || {}).imageFile || '',
         created: ((state.posts[ym] || {}).created || nowISO()), updated: nowISO(),
       };
       await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post ' + ym + ' neu erstellt: ' + recipe.title);
@@ -1082,9 +1148,11 @@ function viewStart() {
   let imgHtml = '';
   if (p) {
     const q = p.imageQuery || fallbackQuery(p.recipeTitle);
-    const src = p.imageUrl || ('https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p));
-    imgHtml = `<img class="post-img" src="${esc(src)}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy"
-      onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='https://loremflickr.com/1280/720/gourmet,food,steam?lock=42';}else{this.style.display='none';}">`;
+    const lf = 'https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p);
+    let src = lf;
+    if (p.imageFile) src = 'https://raw.githubusercontent.com/' + state.libraryFull + '/main/' + p.imageFile + '?v=' + encodeURIComponent(p.updated || p.month || '1');
+    if (p.imageUrl) src = p.imageUrl;
+    imgHtml = `<img class="post-img" src="${esc(src)}" data-lf="${esc(lf)}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`;
   }
   const postHtml = p ? `
     <div class="post-hero">
