@@ -821,7 +821,7 @@ window.App = {
 
   setBusy(b) {
     state.aiBusy = b;
-    for (const id of ['btn-ai-go', 'btn-ai-revise', 'btn-ai-new', 'btn-ai-photo', 'btn-ai-photo-go', 'btn-plan-regen-all']) {
+    for (const id of ['btn-ai-go', 'btn-ai-revise', 'btn-ai-new', 'btn-ai-photo', 'btn-ai-photo-go', 'btn-plan-regen-all', 'btn-plan-img-all']) {
       const el = document.getElementById(id);
       if (el) el.disabled = b;
     }
@@ -1124,6 +1124,7 @@ window.App = {
       <div class="actions">
         <button class="btn" onclick="App.closeModal()">Schließen</button>
         <button class="btn small" id="btn-plan-regen-all" ${state.postBusy ? 'disabled' : ''} onclick="App.regenAllMonths()">🔄 Alle 3 Monate neu</button>
+        <button class="btn small" id="btn-plan-img-all" onclick="App.regenImagesOnly()" title="Nur die KI-Fotos neu generieren (Text bleibt gleich)">🖼️ Nur Fotos neu</button>
         <button class="btn primary" onclick="App.savePostPlan()">💾 Plan speichern</button>
       </div>
     `);
@@ -1184,6 +1185,39 @@ window.App = {
   async regenAllMonths() {
     const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
     for (const ym of months) { await App.regenMonth(ym); }
+    App.render();
+  },
+
+  /* 🖼️ Nur die KI-Fotos der 3 Monats-Posts neu generieren (Text bleibt unangetastet) */
+  async regenImagesOnly() {
+    if (!state.isOwner) { alert('Nur der Besitzer kann Fotos generieren.'); return; }
+    const btn = $('#btn-plan-img-all'); if (btn) btn.disabled = true;
+    const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
+    $('#plan-error').textContent = '';
+    let n = 0;
+    try {
+      for (const ym of months) {
+        const post = (state.posts || {})[ym];
+        if (!post) continue; // Post existiert noch nicht – wird inkl. Foto automatisch erstellt
+        const planned = (state.postPlan || {})[ym];
+        const rid = planned || post.recipeId;
+        const recipe = (rid && state.recipes.find(r => r.id === rid)) || pickRecipeForMonth(ym);
+        if (!recipe) continue;
+        $('#plan-status').innerHTML = '<span class="spinner"></span>KI-Foto für ' + esc(fmtMonth(ym)) + ' wird generiert … (' + esc(recipe.title) + ')';
+        const f = await generatePostImageSafe(ym, recipe);
+        if (f) { state.posts[ym] = { ...post, imageFile: f, updated: nowISO() }; n++; }
+      }
+      if (n) {
+        await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'KI-Food-Fotos für ' + n + ' Posts erneuert');
+        refreshCurrentPost();
+        $('#plan-status').textContent = '✅ ' + n + ' Fotos neu generiert und gespeichert.';
+      } else {
+        $('#plan-status').textContent = 'Keine Fotos generiert (keine Posts vorhanden oder kein Bild-Key).';
+      }
+    } catch (e) {
+      $('#plan-error').textContent = 'Fehler: ' + e.message;
+    }
+    if (btn) btn.disabled = false;
     App.render();
   },
 
