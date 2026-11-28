@@ -504,44 +504,67 @@ async function mistralImageAgentId() {
   return agent.id;
 }
 async function generateImageMistral(prompt) {
-  const agentId = await mistralImageAgentId();
-  const conv = await mistral('/v1/conversations', { method: 'POST', body: { inputs: 'Generate exactly one image: ' + prompt, stream: false, agent_id: agentId } });
-  let fileId = null;
-  for (const entry of (conv?.outputs || [])) {
-    for (const chunk of (entry?.content || [])) {
-      if (chunk && chunk.type === 'tool_file' && chunk.file_id) { fileId = chunk.file_id; break; }
-    }
-    if (fileId) break;
+  let agentId = await mistralImageAgentId();
+  const start = () => mistral('/v1/conversations', { method: 'POST', body: { inputs: 'Generate this image now: ' + prompt, stream: false, agent_id: agentId } });
+  let conv;
+  try { conv = await start(); }
+  catch (e) {
+    if (/404|not found/i.test(e.message)) { // gecachte Agent-ID evtl. ungültig -> neu anlegen
+      localStorage.removeItem(MISTRAL_IMG_AGENT_KEY);
+      agentId = await mistralImageAgentId();
+      conv = await start();
+    } else throw e;
   }
-  if (!fileId) throw new Error('Mistral image_generation lieferte keine Datei.');
+  const findFile = c => {
+    for (const entry of (c?.outputs || [])) {
+      for (const chunk of (entry?.content || [])) {
+        if (chunk && chunk.type === 'tool_file' && chunk.file_id) return chunk.file_id;
+      }
+    }
+    return null;
+  };
+  let fileId = findFile(conv);
+  if (!fileId && conv?.conversation_id) { // ggf. kurz pollen, bis das image_generation-Tool fertig ist
+    for (let k = 0; k < 15 && !fileId; k++) {
+      await new Promise(r => setTimeout(r, 2000));
+      try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id)); } catch {}
+    }
+  }
+  if (!fileId) throw new Error('image_generation lieferte keine Datei. Antwort: ' + JSON.stringify(conv).slice(0, 300));
   const res = await fetch(MISTRAL + '/v1/files/' + fileId + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
-  if (!res.ok) throw new Error('Mistral files: ' + res.status + ' ' + res.statusText);
+  if (!res.ok) throw new Error('files/content: ' + res.status + ' ' + res.statusText);
   return 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
 }
 
 /* Generiert das Food-Foto per KI und speichert es komprimiert als images/post-<Monat>.jpg
    im öffentlichen Bibliotheks-Repo. Primär: Mistral image_generation (FLUX, gleicher Key).
-   Fallback: OpenAI DALL·E 3 (optionaler Key). Ohne Bild-Key: '' (App zeigt Stock-Foto). */
+   Fallback: OpenAI DALL·E 3 (optionaler Key). Wirft bei vorhandenen Keys den echten Fehler;
+   ohne jeglichen Key: '' (App zeigt Stock-Foto). */
 async function generatePostImage(ym, recipe) {
   const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nCOLOR ACCURACY (CRITICAL): ' + colorHint(recipe) + '. Render every ingredient, glaze, topping and sauce in its TRUE natural color – never recolor the dish (e.g. a lime cheesecake has a GREEN glaze, never red).\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
-  let dataUrl = null;
+  let dataUrl = null; const errs = [];
   if (state.mistralKey) {
     try { dataUrl = await generateImageMistral(prompt); }
-    catch (e) { console.warn('Mistral image_generation fehlgeschlagen (Fallback OpenAI/Stock):', e.message); }
+    catch (e) { errs.push('Mistral: ' + e.message); console.warn('Mistral image_generation fehlgeschlagen:', e.message); }
   }
   if (!dataUrl && state.openaiKey) {
-    const res = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + state.openaiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'dall-e-3', prompt, n: 1, size: '1792x1024', response_format: 'b64_json' }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error('OpenAI: ' + (data?.error?.message || res.status + ' ' + res.statusText));
-    const b64 = data?.data?.[0]?.b64_json;
-    if (!b64) throw new Error('OpenAI: keine Bilddaten in der Antwort.');
-    dataUrl = 'data:image/jpeg;base64,' + b64;
+    try {
+      const res = await fetch('https://api.openai.com/v1/images/generations', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + state.openaiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'dall-e-3', prompt, n: 1, size: '1792x1024', response_format: 'b64_json' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || res.status + ' ' + res.statusText);
+      const b64 = data?.data?.[0]?.b64_json;
+      if (!b64) throw new Error('keine Bilddaten in der Antwort');
+      dataUrl = 'data:image/jpeg;base64,' + b64;
+    } catch (e) { errs.push('OpenAI: ' + e.message); console.warn('OpenAI images:', e.message); }
   }
-  if (!dataUrl) return '';
+  if (!dataUrl) {
+    if (!state.mistralKey && !state.openaiKey) return ''; // kein Key -> Stock-Foto-Fallback
+    throw new Error(errs.join(' | ') || 'unbekannter Fehler');
+  }
   const small = await compressImageB64(dataUrl);
   const path = 'images/post-' + ym + '.jpg';
   await putFileB64(state.libraryFull, path, small, 'KI-Food-Foto ' + ym + ': ' + recipe.title);
@@ -1126,8 +1149,8 @@ window.App = {
     const status = $('#post-img-status');
     if (status) status.innerHTML = '<span class="spinner"></span>KI generiert neues Foto für „' + esc(p.recipeTitle || p.title) + '“ …';
     try {
-      const f = await generatePostImageSafe(ym, recipe);
-      if (!f) throw new Error('kein Bild entstanden (Mistral-/OpenAI-Key fehlt oder Fehler – siehe Browser-Konsole)');
+      const f = await generatePostImage(ym, recipe);
+      if (!f) throw new Error('kein Bild entstanden (kein Mistral-/OpenAI-Key konfiguriert)');
       state.posts = state.posts || {};
       state.posts[ym] = { ...p, imageFile: f, updated: nowISO() };
       await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Neues KI-Food-Foto für ' + ym + ': ' + recipe.title);
