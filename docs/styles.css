@@ -93,6 +93,13 @@ input, select, textarea { font: inherit; }
 }
 .badge.device { background: #e8f1ff; color: var(--accent-dark); }
 .badge.fav { background: #fff4d6; color: #8a6d00; }
+.badge.link { cursor: pointer; }
+.badge.link:hover { background: #dfe3ea; color: var(--text); }
+.chip {
+  border: 1px solid var(--accent); background: #e8f1ff; color: var(--accent-dark);
+  border-radius: 20px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+}
+.chip:hover { background: #d8e8ff; }
 .empty { color: var(--muted); text-align: center; padding: 50px 0; }
 
 /* ---------- Detail ---------- */

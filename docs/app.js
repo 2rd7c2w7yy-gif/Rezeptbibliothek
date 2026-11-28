@@ -353,6 +353,11 @@ window.App = {
 
   nav(name) { location.hash = '#/' + name; },
   setFilter(key, value) { state.filter[key] = value; if (key === 'q') App.renderList(); else App.render(); },
+  filterByCategory(cat) {
+    state.filter.category = cat;
+    const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
+    location.hash = base;
+  },
   setDevice(id) { state.device = id; localStorage.setItem('rb_device', id); App.render(); },
 
   renderList() {
@@ -371,7 +376,7 @@ window.App = {
       <div class="card" onclick="App.openRecipe('${esc(r.id)}')">
         <div class="title">${r.favorite ? '★ ' : ''}${esc(r.title)}</div>
         <div class="meta">
-          <span class="badge">${esc(r.category)}</span>
+          <span class="badge link" title="Liste auf diese Kategorie filtern" onclick="event.stopPropagation();App.filterByCategory('${esc(r.category)}')">${esc(r.category)}</span>
           <span class="badge device">${esc(deviceById(r.device).short)}</span>
           <span>${esc(fmtDate(r.updated))}</span>
         </div>
@@ -405,7 +410,7 @@ window.App = {
         ${DEVICES.map(d => `<button type="button" class="${(state.viewDevice || r.device) === d.id ? 'active' : ''}" onclick="App.setViewDevice('${d.id}','${esc(r.id)}')">${esc(d.label)}</button>`).join('')}
       </div>
       <div class="meta" style="margin-bottom:10px">
-        <span class="badge">${esc(r.category)}</span>
+        <span class="badge link" title="Liste auf diese Kategorie filtern" onclick="App.filterByCategory('${esc(r.category)}')">${esc(r.category)}</span>
         <span class="badge device">${esc(deviceById(state.viewDevice || r.device).label)}</span>
         <span class="badge">${esc(fmtDate(r.updated))}</span>
         ${state.isOwner ? '' : '<span class="badge">öffentlich · nur Lesen</span>'}
@@ -773,9 +778,13 @@ function viewMain() {
 
 function toolbarHtml() {
   const f = state.filter;
+  const chips = [];
+  if (f.category !== 'Alle') chips.push(`<button class="chip" title="Kategorie-Filter entfernen" onclick="App.setFilter('category','Alle')">Kategorie: ${esc(f.category)} ✕</button>`);
+  if (f.device !== 'Alle') chips.push(`<button class="chip" title="Geräte-Filter entfernen" onclick="App.setFilter('device','Alle')">Gerät: ${esc(deviceById(f.device).label)} ✕</button>`);
   return `
   <div class="toolbar no-print">
     <input type="search" placeholder="Suchen …" value="${esc(f.q)}" oninput="App.setFilter('q', this.value)">
+    ${chips.join('')}
   </div>`;
 }
 
