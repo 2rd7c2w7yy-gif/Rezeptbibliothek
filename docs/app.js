@@ -705,7 +705,7 @@ window.App = {
 
   setBusy(b) {
     state.aiBusy = b;
-    for (const id of ['btn-ai-go', 'btn-ai-revise', 'btn-ai-new', 'btn-ai-photo', 'btn-ai-photo-go']) {
+    for (const id of ['btn-ai-go', 'btn-ai-revise', 'btn-ai-new', 'btn-ai-photo', 'btn-ai-photo-go', 'btn-plan-regen-all']) {
       const el = document.getElementById(id);
       if (el) el.disabled = b;
     }
@@ -1007,6 +1007,7 @@ window.App = {
       <div id="plan-error" class="error"></div>
       <div class="actions">
         <button class="btn" onclick="App.closeModal()">Schließen</button>
+        <button class="btn small" id="btn-plan-regen-all" ${state.postBusy ? 'disabled' : ''} onclick="App.regenAllMonths()">🔄 Alle 3 Monate neu</button>
         <button class="btn primary" onclick="App.savePostPlan()">💾 Plan speichern</button>
       </div>
     `);
@@ -1062,6 +1063,12 @@ window.App = {
       $('#plan-status').textContent = '';
     }
     if (btn) btn.disabled = false;
+  },
+
+  async regenAllMonths() {
+    const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
+    for (const ym of months) { await App.regenMonth(ym); }
+    App.render();
   },
 
   async copyText(id) {
