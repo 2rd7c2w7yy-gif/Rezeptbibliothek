@@ -243,12 +243,15 @@ async function aiChatVision(systemPrompt, userText, images, model) {
         { role: 'system', content: systemPrompt },
         { role: 'user', content: [{ type: 'text', text: userText }, ...images] },
       ],
-      temperature: 0.4, max_tokens: 4096,
+      temperature: 0.4, max_tokens: 8192,
     },
   });
   let content = res?.choices?.[0]?.message?.content;
   if (Array.isArray(content)) content = content.map(p => p.text || '').join('');
-  if (!content) throw new Error('KI hat keine Antwort geliefert.');
+  if (!content) {
+    throw new Error('KI hat keine Antwort geliefert (Modell ' + model + ', finish_reason: ' +
+      (res?.choices?.[0]?.finish_reason || 'unbekannt') + '). Antwort: ' + JSON.stringify(res).slice(0, 300));
+  }
   content = content.trim();
   if (content.startsWith('```')) content = content.replace(/^```[a-z]*\n/i, '').replace(/```$/, '').trim();
   return content;
@@ -257,14 +260,49 @@ async function aiChatVision(systemPrompt, userText, images, model) {
 async function aiChat(systemPrompt, userMessage) {
   const res = await mistral('/v1/chat/completions', {
     method: 'POST',
-    body: { model: 'mistral-large-latest', messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userMessage }], temperature: 0.4, max_tokens: 4096 },
+    body: { model: 'mistral-large-latest', messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userMessage }], temperature: 0.4, max_tokens: 8192 },
   });
   let content = res?.choices?.[0]?.message?.content;
   if (Array.isArray(content)) content = content.map(p => p.text || '').join('');
-  if (!content) throw new Error('KI hat keine Antwort geliefert.');
+  if (!content) {
+    throw new Error('KI hat keine Antwort geliefert (finish_reason: ' +
+      (res?.choices?.[0]?.finish_reason || 'unbekannt') + '). Antwort: ' + JSON.stringify(res).slice(0, 300));
+  }
   content = content.trim();
   if (content.startsWith('```')) content = content.replace(/^```[a-z]*\n/i, '').replace(/```$/, '').trim();
   return content;
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(new Error('Datei nicht lesbar: ' + file.name));
+    r.readAsDataURL(file);
+  });
+}
+/* Fotos vor dem Versand ans KI-Modell verkleinern (max. 1600 px, JPEG) –
+   rohe Kamerafotos (mehrere MB als Base64) machen die Anfrage zu gross, dann antwortet die KI leer. */
+async function fileToImageDataUrl(file, maxSize = 1600, quality = 0.85) {
+  try {
+    const objUrl = URL.createObjectURL(file);
+    const img = await new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => rej(new Error('nicht dekodierbar'));
+      im.src = objUrl;
+    });
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const scale = Math.min(1, maxSize / Math.max(w, h));
+    w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+    URL.revokeObjectURL(objUrl);
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch (e) {
+    return readFileAsDataURL(file); // Fallback: Original senden (z. B. HEIC, das der Browser nicht dekodieren kann)
+  }
 }
 /* Automatischer 2. KI-Schritt: kritisches Prüfen & Optimieren eines Rezepts */
 async function reviewRecipe(markdown, device, skill) {
@@ -565,7 +603,7 @@ window.App = {
     App.openModal(`
       <h3>📷 Foto-Rezept mit KI</h3>
       <div class="field">
-        <label>Fotos (max. 2 – am Handy pro Feld eines aufnehmen, am Mac Datei(en) wählen)</label>
+        <label>Fotos (max. 2 – am Handy pro Feld eines aufnehmen, am Mac Datei(en) wählen; werden vor dem Versand automatisch verkleinert)</label>
         <input id="photo-input-1" type="file" accept="image/*" capture="environment">
         <input id="photo-input-2" type="file" accept="image/*" capture="environment" style="margin-top:6px">
         <div class="hint" id="photo-count">0 Fotos ausgewählt (max. 2)</div>
@@ -596,7 +634,7 @@ window.App = {
     if (!files.length) { $('#photo-error').textContent = 'Bitte 1–2 Fotos auswählen.'; return; }
     for (const f of files) {
       if (!f.type.startsWith('image/')) { $('#photo-error').textContent = 'Nur Bilddateien erlaubt.'; return; }
-      if (f.size > 8 * 1024 * 1024) { $('#photo-error').textContent = 'Bild zu groß (max. 8 MB): ' + f.name; return; }
+      if (f.size > 20 * 1024 * 1024) { $('#photo-error').textContent = 'Bild zu groß (max. 20 MB): ' + f.name + ' – wird vor dem Versand automatisch verkleinert.'; return; }
     }
     const wish = $('#photo-wish').value.trim();
     const category = $('#photo-category').value;
@@ -607,12 +645,7 @@ window.App = {
     try {
       const images = [];
       for (const f of files) {
-        const dataUrl = await new Promise((res, rej) => {
-          const r = new FileReader();
-          r.onload = () => res(r.result);
-          r.onerror = rej;
-          r.readAsDataURL(f);
-        });
+        const dataUrl = await fileToImageDataUrl(f); // Foto wird vor dem Versand verkleinert (max. 1600 px)
         images.push({ type: 'image_url', image_url: { url: dataUrl } });
       }
       $('#photo-status').textContent = 'Skill wird geladen …';
@@ -623,13 +656,13 @@ window.App = {
         '(du siehst z. B. ein fertiges Gericht oder vorhandene Zutaten). Antworte ausschließlich mit dem Rezept als Markdown (Titel als H1, Portionen, Zutaten, Zubereitung).';
       $('#photo-status').textContent = 'KI analysiert die Fotos und erstellt das Rezept … (' + skill.source + ')';
       let markdown;
-      try {
-        markdown = await aiChatVision(systemPrompt, userText, images, 'mistral-large-latest');
-      } catch (e) {
-        if (/vision|image|multimodal|model/i.test(e.message)) {
-          markdown = await aiChatVision(systemPrompt, userText, images, 'pixtral-12b-2409');
-        } else throw e;
+      const visionModels = ['mistral-large-latest', 'pixtral-large-latest', 'pixtral-12b-2409'];
+      const errs = [];
+      for (const m of visionModels) {
+        try { markdown = await aiChatVision(systemPrompt, userText, images, m); break; }
+        catch (e) { errs.push(m + ': ' + e.message); }
       }
+      if (!markdown) throw new Error('Vision-KI fehlgeschlagen – ' + errs.join(' | '));
       $('#photo-status').textContent = 'Rezept wird kritisch geprüft & optimiert …';
       markdown = await reviewRecipe(markdown, device, skill);
       const v = splitVariants(markdown, device.id);
