@@ -488,12 +488,40 @@ async function generatePostImageSafe(ym, recipe) {
   catch (e) { console.warn('KI-Food-Foto fehlgeschlagen (Fallback: Stock-Foto):', e.message); return ''; }
 }
 
-/* Fallback-Kette fürs Hero-Bild: KI-Bild/eigene URL -> Stock-Foto zum Gericht -> generisch -> ausblenden */
-window.postImgError = img => {
+/* Sucht ein passendes Food-Foto zu einem Suchbegriff auf Wikimedia Commons (CORS-offen, zuverlässig) */
+async function commonsImage(query) {
+  try {
+    const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='
+      + encodeURIComponent(query + ' food dish') + '&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url|size&iiurlwidth=1600&format=json&origin=*';
+    const data = await (await fetch(url)).json();
+    const cands = Object.values(data?.query?.pages || {})
+      .map(p => p.imageinfo && p.imageinfo[0])
+      .filter(ii => ii && ii.thumburl && ii.width >= 900 && ii.width >= ii.height * 1.15 && /\.(jpe?g|png)$/i.test(ii.thumburl));
+    cands.sort((a, b) => (b.width * b.height) - (a.width * a.height));
+    return cands.length ? cands[0].thumburl : null;
+  } catch { return null; }
+}
+
+/* Fallback-Kette fürs Hero-Bild: KI-Bild/eigene URL -> Wikimedia Commons (Foto zum Gericht)
+   -> loremflickr -> generisches loremflickr -> gestalteter Platzhalter (nie mehr leer) */
+window.postImgError = async img => {
   const fb = img.dataset.fb || '0';
-  if (fb === '0' && img.dataset.lf) { img.dataset.fb = '1'; img.src = img.dataset.lf; }
-  else if (fb === '1') { img.dataset.fb = '2'; img.src = 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42'; }
-  else img.style.display = 'none';
+  const lf = img.dataset.lf || 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42';
+  if (fb === '0') {
+    img.dataset.fb = img.dataset.q ? '1' : '2';
+    if (img.dataset.q) {
+      const c = await commonsImage(img.dataset.q);
+      if (c) { img.src = c; return; }
+    }
+    img.src = lf; return;
+  }
+  if (fb === '1') { img.dataset.fb = '2'; img.src = lf; return; }
+  if (fb === '2') { img.dataset.fb = '3'; img.src = 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42'; return; }
+  img.style.display = 'none';
+  if (!img.dataset.ph) {
+    img.dataset.ph = '1';
+    img.insertAdjacentHTML('afterend', '<div class="post-img-ph">🍽️<span>' + (img.dataset.phTitle || '') + '</span></div>');
+  }
 };
 
 /* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
@@ -1205,7 +1233,7 @@ function viewStart() {
     let src = lf;
     if (p.imageFile) src = 'https://raw.githubusercontent.com/' + state.libraryFull + '/main/' + p.imageFile + '?v=' + encodeURIComponent(p.updated || p.month || '1');
     if (p.imageUrl) src = p.imageUrl;
-    imgHtml = `<img class="post-img" src="${esc(src)}" data-lf="${esc(lf)}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`;
+    imgHtml = `<img class="post-img" src="${esc(src)}" data-lf="${esc(lf)}" data-q="${esc(p.recipeTitle || p.title || '')}" data-ph-title="${esc(p.title || '')}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`;
   }
   const postHtml = p ? `
     <div class="post-hero">

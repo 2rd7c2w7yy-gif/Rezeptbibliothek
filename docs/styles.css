@@ -194,3 +194,13 @@ input, select, textarea { font: inherit; }
   box-shadow: 0 8px 28px rgba(0,0,0,.14);
 }
 @media (max-width: 760px) { .post-img { aspect-ratio: 16 / 10; } }
+
+/* Platzhalter, falls wirklich kein Foto ladbar ist (nie eine leere Fläche) */
+.post-img-ph {
+  width: 100%; aspect-ratio: 16 / 8; border-radius: 12px; margin: 0 0 18px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: linear-gradient(135deg, #ffb347 0%, #ff7e5f 100%); color: #fff;
+  font-size: 46px; box-shadow: 0 8px 28px rgba(0,0,0,.14);
+}
+.post-img-ph span { font-size: 20px; font-weight: 700; padding: 0 24px; text-align: center; }
+@media (max-width: 760px) { .post-img-ph { aspect-ratio: 16 / 10; font-size: 38px; } .post-img-ph span { font-size: 17px; } }
