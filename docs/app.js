@@ -1112,6 +1112,34 @@ window.App = {
     }
   },
 
+  /* 🖼️ Nur das Foto des aktuellen Monats-Posts neu per KI generieren (Text bleibt gleich) */
+  async regenPostImage() {
+    if (!state.isOwner) { alert('Nur der Besitzer kann Fotos generieren.'); return; }
+    const p = state.post;
+    if (!p) { alert('Es gibt noch keinen Monats-Post.'); return; }
+    const ym = p.month || currentYearMonth();
+    const planned = (state.postPlan || {})[ym];
+    const rid = planned || p.recipeId;
+    const recipe = (rid && state.recipes.find(r => r.id === rid)) || pickRecipeForMonth(ym);
+    if (!recipe) { alert('Kein Rezept für diesen Monat gefunden.'); return; }
+    const btn = $('#btn-post-img'); if (btn) btn.disabled = true;
+    const status = $('#post-img-status');
+    if (status) status.innerHTML = '<span class="spinner"></span>KI generiert neues Foto für „' + esc(p.recipeTitle || p.title) + '“ …';
+    try {
+      const f = await generatePostImageSafe(ym, recipe);
+      if (!f) throw new Error('kein Bild entstanden (Mistral-/OpenAI-Key fehlt oder Fehler – siehe Browser-Konsole)');
+      state.posts = state.posts || {};
+      state.posts[ym] = { ...p, imageFile: f, updated: nowISO() };
+      await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Neues KI-Food-Foto für ' + ym + ': ' + recipe.title);
+      refreshCurrentPost();
+      App.render();
+    } catch (e) {
+      alert('Foto konnte nicht neu generiert werden: ' + e.message);
+      if (status) status.textContent = '';
+      App.render();
+    }
+  },
+
   /* 🗓️ Monats-Planung: Admin wählt pro Monat (aktuell + 2 Folgemonate) sein Lieblingsrezept */
   openPostPlan() {
     if (!state.isOwner) { alert('Nur der Besitzer kann den Monats-Plan anpassen.'); return; }
@@ -1315,7 +1343,9 @@ function viewStart() {
         ${p.recipeId ? `<button class="btn primary" onclick="App.openRecipe('${esc(p.recipeId)}')">📖 Zum Rezept</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-edit" onclick="App.openPostEditor()">✏️ Post überarbeiten</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-plan" onclick="App.openPostPlan()">🗓️ Lieblingsrezepte (3 Monate)</button>` : ''}
+        ${state.isOwner ? `<button class="btn small" id="btn-post-img" onclick="App.regenPostImage()" title="Neues KI-Foto (Mistral FLUX, korrekte Farben) für diesen Post generieren">🖼️ Neues Foto generieren</button>` : ''}
       </div>
+      ${state.isOwner ? '<div id="post-img-status" class="status" style="margin-top:8px"></div>' : ''}
       ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Neue Monats-Posts (aktueller + die nächsten 2 Monate) werden gerade mit der KI erstellt …</div>' : ''}
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
