@@ -364,12 +364,13 @@ function refreshCurrentPost() {
 
 function buildPostSystemPrompt(skillBody) {
   return (skillBody ? skillBody + '\n\n' : '') + `# Aufgabe: Influencer-Post „Rezept des Monats“
-Du schreibst für eine Rezept-Bibliothek (Web-App) einen kurzen Monats-Post auf Deutsch.
-Stil: typische Influencer-Sprache – locker, enthusiastisch, bildlich, direkte Ansprache („du“), kurze Sätze, passende Emojis (nicht überladen).
+Du schreibst für eine Rezept-Bibliothek (Web-App) einen kurzen Monats-Post auf Deutsch – in der ICH-FORM (erste Person Singular: „ich“, „mein“, „bei mir“ …), als würdest du persönlich über dein Lieblingsrezept sprechen.
+Stil: typische Influencer-Sprache – locker, enthusiastisch, bildlich, kurze Sätze, passende Emojis (nicht überladen).
+WICHTIG: Erwähne KEINE Geräte (kein Thermomix, kein Lidl Monsieur Cuisine, kein „freies Kochen“) – alle Rezepte sind geräteunabhängig und gelingen in jeder normalen Küche mit Herd, Topf und Pfanne.
 Ziel: Vorfreude wecken und aktiv zum Kochen/Backen motivieren („Das schaffst du!“).
-Inhalt: Stelle das vorgegebene Rezept des Monats vor – Titel, was daran besonders/lecker ist, wann es passt (Familienessen, schnelles Abendessen, Sonntagskuchen …), plus ein kurzer konkreter Tipp aus dem Rezept.
+Inhalt: Stelle das vorgegebene Rezept des Monats vor – Titel, was daran besonders/lecker ist, wann es bei dir passt (Familienessen, schnelles Abendessen, Sonntagskuchen …), plus ein kurzer konkreter Tipp aus dem Rezept, den du selbst ausprobiert hast.
 Form: NUR der Post-Text als Markdown (Absätze, Highlights fett, Emojis). KEINE H1-Überschrift, keine Einleitung wie „Hier ist der Post“. MAXIMAL 500 Wörter.
-Ende mit Call-to-Action, z. B. „Probier es aus und schreib mir, wie es geschmeckt hat! 👇“`;
+Ende mit Call-to-Action in Ich-Form, z. B. „Probier es bei dir aus und schreib mir, wie es bei dir geworden ist! 👇“`;
 }
 
 /* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
@@ -391,7 +392,7 @@ async function ensureUpcomingPosts() {
       const recipe = (planned && state.recipes.find(r => r.id === planned)) || pickRecipeForMonth(ym);
       if (!recipe) break;
       const text = await aiChat(sys,
-        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
+        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
       state.posts[ym] = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
@@ -834,7 +835,7 @@ window.App = {
     try {
       const skill = await getSkillBody();
       const text = await aiChat(buildPostSystemPrompt(skill.body),
-        'Rezept: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
+        'Rezept: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
       $('#post-text').value = text;
       $('#post-text').dispatchEvent(new Event('input'));
       $('#post-title').value = 'Rezept des Monats: ' + recipe.title;
@@ -935,7 +936,7 @@ window.App = {
     try {
       const skill = await getSkillBody();
       const text = await aiChat(buildPostSystemPrompt(skill.body),
-        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
+        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
       state.posts = state.posts || {};
       state.posts[ym] = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
