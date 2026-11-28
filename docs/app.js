@@ -525,22 +525,31 @@ async function generateImageMistral(prompt) {
       } else throw e2;
     }
   }
+  // rekursiv nach tool_file/file_id suchen – egal in welchem Response-Schema (outputs/entries/messages/history)
   const findFile = c => {
-    for (const entry of (c?.outputs || [])) {
-      for (const chunk of (entry?.content || [])) {
-        if (chunk && chunk.type === 'tool_file' && chunk.file_id) return chunk.file_id;
+    let found = null;
+    const walk = o => {
+      if (!o || found) return;
+      if (Array.isArray(o)) { o.forEach(walk); return; }
+      if (typeof o === 'object') {
+        if (o.type === 'tool_file' && o.file_id) { found = o.file_id; return; }
+        if (typeof o.file_id === 'string' && /image|png|jpe?g/i.test(o.file_type || o.file_name || 'image')) { found = o.file_id; return; }
+        Object.values(o).forEach(walk);
       }
-    }
-    return null;
+    };
+    walk(c);
+    return found;
   };
   let fileId = findFile(conv);
   if (!fileId && conv?.conversation_id) { // ggf. kurz pollen, bis das image_generation-Tool fertig ist
-    for (let k = 0; k < 15 && !fileId; k++) {
+    for (let k = 0; k < 20 && !fileId; k++) {
       await new Promise(r => setTimeout(r, 2000));
       try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id)); } catch {}
+      if (!fileId) { try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id + '/messages')); } catch {} }
+      if (!fileId) { try { fileId = findFile(await mistral('/v1/conversations/' + conv.conversation_id + '/history')); } catch {} }
     }
   }
-  if (!fileId) throw new Error('image_generation lieferte keine Datei. Antwort: ' + JSON.stringify(conv).slice(0, 300));
+  if (!fileId) throw new Error('image_generation lieferte keine Datei. Antwort: ' + JSON.stringify(conv).slice(0, 500));
   const res = await fetch(MISTRAL + '/v1/files/' + fileId + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
   if (!res.ok) throw new Error('files/content: ' + res.status + ' ' + res.statusText);
   return 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
