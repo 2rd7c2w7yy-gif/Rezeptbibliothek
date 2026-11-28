@@ -370,8 +370,33 @@ WICHTIG: Erwähne KEINE Geräte (kein Thermomix, kein Lidl Monsieur Cuisine, kei
 Ziel: Vorfreude wecken und aktiv zum Kochen/Backen motivieren („Das schaffst du!“).
 Inhalt: Stelle das vorgegebene Rezept des Monats vor – Titel, was daran besonders/lecker ist, wann es bei dir passt (Familienessen, schnelles Abendessen, Sonntagskuchen …), plus ein kurzer konkreter Tipp aus dem Rezept, den du selbst ausprobiert hast.
 Form: NUR der Post-Text als Markdown (Absätze, Highlights fett, Emojis). KEINE H1-Überschrift, keine Einleitung wie „Hier ist der Post“. MAXIMAL 500 Wörter.
-Ende mit Call-to-Action in Ich-Form, z. B. „Probier es bei dir aus und schreib mir, wie es bei dir geworden ist! 👇“`;
+Ende mit Call-to-Action in Ich-Form, z. B. „Probier es bei dir aus und schreib mir, wie es bei dir geworden ist! 👇“
+Ganz zum Schluss, nach einer Leerzeile, genau eine Zeile: FOTO: <2-3 englische Begriffe für ein appetitliches Profi-Food-Foto des dampfenden Gerichts, z. B. sourdough bread, steam> – diese Zeile wird NICHT im Post angezeigt, sondern nur für die automatische Bildauswahl verwendet.`;
 }
+
+function stripFotoLine(text) {
+  return String(text || '').replace(/^[ \t]*FOTO:.+$\r?\n?/im, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+function extractImageQuery(raw, title) {
+  const m = String(raw || '').match(/FOTO:\s*([^\n]+)/i);
+  let q = m ? m[1].replace(/[`"“”'()<>]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  q = q.split(',').map(s => s.trim()).filter(Boolean).slice(0, 3).join(',');
+  return q || fallbackQuery(title);
+}
+function fallbackQuery(title) {
+  const t = String(title || '').toLowerCase();
+  const map = [
+    ['sauerteig', 'sourdough bread'], ['brot', 'bread'], ['zopf', 'braided bread'], ['bröt', 'bread rolls'],
+    ['kuchen', 'cake'], ['torte', 'layer cake'], ['keks', 'cookies'], ['dessert', 'dessert'],
+    ['suppe', 'soup'], ['eintopf', 'stew'], ['curry', 'curry'], ['pfanne', 'pan dish'],
+    ['reis', 'rice dish'], ['tofu', 'tofu dish'], ['nudel', 'pasta'], ['pizza', 'pizza'],
+    ['salat', 'salad'], ['braten', 'roast'], ['auflauf', 'casserole'], ['obst', 'fruit'],
+    ['hähnchen', 'roast chicken'], ['fisch', 'fish dish'], ['kartoffel', 'potato dish'], ['gemüse', 'vegetables'],
+  ];
+  for (const [de, en] of map) if (t.includes(de)) return en + ',food';
+  return 'gourmet food,dish,steam';
+}
+const lockFor = p => { let h = 7; const s = (p.recipeId || '') + '|' + (p.month || ''); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991; return h; };
 
 /* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
    und die nächsten zwei Monate erstellt, falls sie fehlen – damit auch nach längerer
@@ -391,12 +416,13 @@ async function ensureUpcomingPosts() {
       const planned = (state.postPlan || {})[ym];
       const recipe = (planned && state.recipes.find(r => r.id === planned)) || pickRecipeForMonth(ym);
       if (!recipe) break;
-      const text = await aiChat(sys,
+      const raw = await aiChat(sys,
         'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
       state.posts[ym] = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
-        text, created: nowISO(), updated: nowISO(),
+        text: stripFotoLine(raw), imageQuery: extractImageQuery(raw, recipe.title), imageUrl: '',
+        created: nowISO(), updated: nowISO(),
       };
     }
     await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Posts ' + missing.join(', ') + ' erstellt');
@@ -799,7 +825,8 @@ window.App = {
 
   openPostEditor() {
     if (!state.isOwner) { alert('Nur der Besitzer kann den Monats-Post überarbeiten.'); return; }
-    const p = state.post || { month: currentYearMonth(), recipeId: '', recipeTitle: '', title: 'Rezept des Monats', text: '', created: nowISO(), updated: nowISO() };
+    const p = state.post || { month: currentYearMonth(), recipeId: '', recipeTitle: '', title: 'Rezept des Monats', text: '', imageQuery: '', imageUrl: '', created: nowISO(), updated: nowISO() };
+    $('#modal-root').dataset.imageQuery = p.imageQuery || '';
     App.openModal(`
       <h3>✏️ Rezept des Monats – Post überarbeiten</h3>
       <div class="field"><label>Titel</label><input id="post-title" value="${esc(p.title)}"></div>
@@ -808,6 +835,9 @@ window.App = {
           <option value="">(kein Rezept verknüpft)</option>
           ${state.recipes.map(r => `<option value="${esc(r.id)}" ${p.recipeId === r.id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}
         </select></div>
+      <div class="field"><label>Food-Foto (optional)</label>
+        <input id="post-imgurl" value="${esc(p.imageUrl || '')}" placeholder="eigene Bild-URL – überschreibt die automatische Auswahl">
+        <div class="hint">Automatisch wird ein Profi-Foto zum Gericht gesucht (Suchbegriff: ${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Leer lassen = automatisch.</div></div>
       <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
         <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
         <div class="hint" id="post-count"></div></div>
@@ -834,9 +864,10 @@ window.App = {
     const btn = $('#btn-post-regen'); btn.disabled = true;
     try {
       const skill = await getSkillBody();
-      const text = await aiChat(buildPostSystemPrompt(skill.body),
+      const raw = await aiChat(buildPostSystemPrompt(skill.body),
         'Rezept: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
-      $('#post-text').value = text;
+      $('#modal-root').dataset.imageQuery = extractImageQuery(raw, recipe.title);
+      $('#post-text').value = stripFotoLine(raw);
       $('#post-text').dispatchEvent(new Event('input'));
       $('#post-title').value = 'Rezept des Monats: ' + recipe.title;
       $('#post-status').textContent = 'Fertig – Text eingetragen. Wortzahl prüfen und speichern.';
@@ -862,6 +893,8 @@ window.App = {
         month: prev.month || currentYearMonth(),
         recipeId: rid, recipeTitle: recipe ? recipe.title : '',
         title, text,
+        imageQuery: ($('#modal-root').dataset.imageQuery || prev.imageQuery || ''),
+        imageUrl: ($('#post-imgurl') ? $('#post-imgurl').value.trim() : (prev.imageUrl || '')),
         created: prev.created || nowISO(), updated: nowISO(),
       };
       state.posts = state.posts || {};
@@ -935,13 +968,14 @@ window.App = {
     const btn = $('#plan-regen-' + ym); if (btn) btn.disabled = true;
     try {
       const skill = await getSkillBody();
-      const text = await aiChat(buildPostSystemPrompt(skill.body),
+      const raw = await aiChat(buildPostSystemPrompt(skill.body),
         'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
       state.posts = state.posts || {};
       state.posts[ym] = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
-        text, created: ((state.posts[ym] || {}).created || nowISO()), updated: nowISO(),
+        text: stripFotoLine(raw), imageQuery: extractImageQuery(raw, recipe.title), imageUrl: (state.posts[ym] || {}).imageUrl || '',
+        created: ((state.posts[ym] || {}).created || nowISO()), updated: nowISO(),
       };
       await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post ' + ym + ' neu erstellt: ' + recipe.title);
       refreshCurrentPost();
@@ -1045,8 +1079,16 @@ function viewShell() {
 
 function viewStart() {
   const p = state.post;
+  let imgHtml = '';
+  if (p) {
+    const q = p.imageQuery || fallbackQuery(p.recipeTitle);
+    const src = p.imageUrl || ('https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p));
+    imgHtml = `<img class="post-img" src="${esc(src)}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy"
+      onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='https://loremflickr.com/1280/720/gourmet,food,steam?lock=42';}else{this.style.display='none';}">`;
+  }
   const postHtml = p ? `
     <div class="post-hero">
+      ${imgHtml}
       <div class="meta" style="margin-bottom:8px">
         <span class="badge">✨ Rezept des Monats</span>
         ${p.month ? `<span class="badge">${esc(fmtMonth(p.month))}</span>` : ''}
@@ -1063,7 +1105,7 @@ function viewStart() {
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   return `
     ${postHtml}
-    <h3 style="margin:28px 0 12px">Kategorien</h3>
+    <h2 style="margin:30px 0 14px">Hier findest du mehr Rezepte</h2>
     <div class="cat-grid">
       ${cats.map(c => `<button class="cat-btn" onclick="App.filterByCategory('${esc(c)}')"><span class="emoji">${CAT_EMOJI[c] || '🍴'}</span><span>${esc(c)}</span></button>`).join('')}
       <button class="cat-btn all" onclick="App.nav('bibliothek')"><span class="emoji">📚</span><span>Alle Rezepte</span></button>

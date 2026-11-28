@@ -186,3 +186,11 @@ input, select, textarea { font: inherit; }
   .post-hero { padding: 18px 18px; }
   .post-hero h1 { font-size: 23px; }
 }
+
+/* ---------- Startseite: Hero-Food-Foto über dem Monats-Post ---------- */
+.post-img {
+  width: 100%; aspect-ratio: 16 / 8; object-fit: cover; display: block;
+  border-radius: 12px; margin: 0 0 18px; background: #eee;
+  box-shadow: 0 8px 28px rgba(0,0,0,.14);
+}
+@media (max-width: 760px) { .post-img { aspect-ratio: 16 / 10; } }
