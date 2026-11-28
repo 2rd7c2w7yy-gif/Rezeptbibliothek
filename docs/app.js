@@ -352,7 +352,17 @@ window.App = {
   },
 
   nav(name) { location.hash = '#/' + name; },
-  setFilter(key, value) { state.filter[key] = value; if (key === 'q') App.renderList(); else App.render(); },
+  setFilter(key, value) {
+    state.filter[key] = value;
+    if (key === 'q') { App.renderList(); return; }
+    const r = state.route;
+    const inDetail = (r.name === 'bibliothek' && r.a) || (r.name === 'gruppe' && r.a && r.b);
+    if (inDetail) {
+      const base = r.name === 'gruppe' ? `#/gruppe/${r.a}` : '#/bibliothek';
+      if (location.hash !== base) { location.hash = base; return; } // hashchange rendert die Liste mit Filter
+    }
+    App.render();
+  },
   filterByCategory(cat) {
     state.filter.category = cat;
     const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
