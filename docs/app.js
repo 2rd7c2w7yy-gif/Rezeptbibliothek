@@ -100,7 +100,7 @@ async function mistral(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error('Mistral: ' + (data?.error?.message || res.status + ' ' + res.statusText));
+  if (!res.ok) throw new Error('Mistral ' + res.status + ' ' + path + ': ' + (data?.error?.message || data?.message || res.statusText));
   return data;
 }
 
@@ -504,16 +504,26 @@ async function mistralImageAgentId() {
   return agent.id;
 }
 async function generateImageMistral(prompt) {
-  let agentId = await mistralImageAgentId();
-  const start = () => mistral('/v1/conversations', { method: 'POST', body: { inputs: 'Generate this image now: ' + prompt, stream: false, agent_id: agentId } });
+  const inputs = 'Generate this image now: ' + prompt;
+  const instructions = 'Whenever asked to create an image, call the image_generation tool exactly once and return only the generated image.';
+  const tools = [{ type: 'image_generation' }];
   let conv;
-  try { conv = await start(); }
-  catch (e) {
-    if (/404|not found/i.test(e.message)) { // gecachte Agent-ID evtl. ungültig -> neu anlegen
-      localStorage.removeItem(MISTRAL_IMG_AGENT_KEY);
-      agentId = await mistralImageAgentId();
-      conv = await start();
-    } else throw e;
+  try {
+    // 1) direkt: Conversation mit inline tools+model – braucht keine separate Agents-API-Berechtigung
+    conv = await mistral('/v1/conversations', { method: 'POST', body: { model: 'mistral-medium-latest', instructions, tools, inputs, stream: false } });
+  } catch (e) {
+    if (!/40[134]/.test(e.message)) throw e; // nur bei Berechtigungs-/Not-found-Problemen auf Agent-Flow wechseln
+    // 2) Fallback: Agent anlegen (POST /v1/agents) und damit sprechen
+    let agentId = await mistralImageAgentId();
+    try {
+      conv = await mistral('/v1/conversations', { method: 'POST', body: { agent_id: agentId, inputs, stream: false } });
+    } catch (e2) {
+      if (/404|not found/i.test(e2.message)) { // gecachte Agent-ID ungültig -> neu anlegen
+        localStorage.removeItem(MISTRAL_IMG_AGENT_KEY);
+        agentId = await mistralImageAgentId();
+        conv = await mistral('/v1/conversations', { method: 'POST', body: { agent_id: agentId, inputs, stream: false } });
+      } else throw e2;
+    }
   }
   const findFile = c => {
     for (const entry of (c?.outputs || [])) {
@@ -545,7 +555,7 @@ async function generatePostImage(ym, recipe) {
   let dataUrl = null; const errs = [];
   if (state.mistralKey) {
     try { dataUrl = await generateImageMistral(prompt); }
-    catch (e) { errs.push('Mistral: ' + e.message); console.warn('Mistral image_generation fehlgeschlagen:', e.message); }
+    catch (e) { errs.push(e.message); console.warn('Mistral image_generation fehlgeschlagen:', e.message); }
   }
   if (!dataUrl && state.openaiKey) {
     try {
@@ -1157,7 +1167,8 @@ window.App = {
       refreshCurrentPost();
       App.render();
     } catch (e) {
-      alert('Foto konnte nicht neu generiert werden: ' + e.message);
+      alert('Foto konnte nicht neu generiert werden: ' + e.message +
+        (/403/.test(e.message) ? '\n\nHinweis: 403 = der Mistral-Key darf diesen Endpunkt nicht nutzen (fehlende Berechtigung oder kein aktives Billing im Workspace). Bitte console.mistral.ai prüfen (API-Key-Rechte / Billing) – oder in den Einstellungen einen OpenAI-Key als Fallback hinterlegen.' : ''));
       if (status) status.textContent = '';
       App.render();
     }
