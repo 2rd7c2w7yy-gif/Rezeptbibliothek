@@ -406,7 +406,7 @@ window.App = {
       </div>
       <div class="meta" style="margin-bottom:10px">
         <span class="badge">${esc(r.category)}</span>
-        <span class="badge device">${esc(deviceById(r.device).label)}</span>
+        <span class="badge device">${esc(deviceById(state.viewDevice || r.device).label)}</span>
         <span class="badge">${esc(fmtDate(r.updated))}</span>
         ${state.isOwner ? '' : '<span class="badge">öffentlich · nur Lesen</span>'}
       </div>
@@ -662,7 +662,7 @@ window.App = {
     const r = state.recipes.find(x => x.id === id);
     if (!r) return;
     try {
-      await navigator.clipboard.writeText(r.markdown);
+      await navigator.clipboard.writeText((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown);
       alert('Rezepttext kopiert – in Cookidoo („Meine Kreationen“ → „+“ → „Neues Rezept“) einfügen.');
     } catch (e) {
       alert('Kopieren nicht möglich: ' + e.message);
