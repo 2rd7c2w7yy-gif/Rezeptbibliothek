@@ -1085,7 +1085,7 @@ window.App = {
         title, text,
         imageQuery: ($('#modal-root').dataset.imageQuery || prev.imageQuery || ''),
         imageUrl: ($('#post-imgurl') ? $('#post-imgurl').value.trim() : (prev.imageUrl || '')),
-        imageFile: ($('#modal-root').dataset.imageFile || prev.imageFile || ''),
+        imageFile: ($('#modal-root').dataset.imageFile || ((prev.recipeId === rid) ? (prev.imageFile || '') : '')),
         created: prev.created || nowISO(), updated: nowISO(),
       };
       state.posts = state.posts || {};
@@ -1167,7 +1167,8 @@ window.App = {
         month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
         title: 'Rezept des Monats: ' + recipe.title,
         text: stripFotoLine(raw), imageQuery: extractImageQuery(raw, recipe.title), imageUrl: (state.posts[ym] || {}).imageUrl || '',
-        imageFile: (await generatePostImageSafe(ym, recipe)) || (state.posts[ym] || {}).imageFile || '',
+        // altes Bild nur behalten, wenn das Rezept gleich geblieben ist; bei neuem Rezept ohne neues KI-Bild -> '' (App sucht dann per Commons zum neuen Rezept)
+        imageFile: (await generatePostImageSafe(ym, recipe)) || (((state.posts[ym] || {}).recipeId === recipe.id) ? ((state.posts[ym] || {}).imageFile || '') : ''),
         created: ((state.posts[ym] || {}).created || nowISO()), updated: nowISO(),
       };
       await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post ' + ym + ' neu erstellt: ' + recipe.title);
