@@ -43,6 +43,8 @@ const state = {
   fallbackSkill: '',
   aiBusy: false,
   viewDevice: null,
+  post: null,
+  postBusy: false,
 };
 
 /* ---------------- Helfer ---------------- */
@@ -53,11 +55,16 @@ const nowISO = () => new Date().toISOString();
 const b64enc = s => btoa(unescape(encodeURIComponent(s)));
 const b64dec = s => decodeURIComponent(escape(atob(String(s).replace(/\n/g, ''))));
 const fmtDate = iso => { try { return new Date(iso).toLocaleString('de-DE'); } catch { return ''; } };
+const MONTHS_DE = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+const fmtMonth = ym => { const p = String(ym || '').split('-'); const mi = parseInt(p[1], 10) - 1; return mi >= 0 && mi < 12 ? MONTHS_DE[mi] + (p[0] ? ' ' + p[0] : '') : String(ym || ''); };
+const currentYearMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const wordCount = t => (String(t || '').trim().match(/\S+/g) || []).length;
+const CAT_EMOJI = { 'Allgemein': '🍽️', 'Suppen': '🍲', 'Hauptgerichte': '🍛', 'Desserts': '🍰', 'Backen': '🥖', 'Getränke': '🥤' };
 
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
   const parts = h.split('/').filter(Boolean);
-  return { name: parts[0] || 'bibliothek', a: parts[1], b: parts[2] };
+  return { name: parts[0] || 'start', a: parts[1], b: parts[2] };
 }
 
 /* ---------------- GitHub API (lesen anonym, schreiben mit Token) ---------------- */
@@ -196,6 +203,10 @@ async function ensureLibrary() {
         const g = await gh(`/repos/${state.libraryFull}/contents/groups.json`, { auth: false });
         state.groups = JSON.parse(b64dec(g.content));
       } catch { state.groups = []; }
+      try {
+        const p = await gh(`/repos/${state.libraryFull}/contents/post.json`, { auth: false });
+        state.post = JSON.parse(b64dec(p.content));
+      } catch { state.post = null; }
     } catch { state.libraryReady = false; }
   } else {
     state.libraryReady = false;
@@ -319,6 +330,53 @@ function extractTitle(markdown) {
   return 'Neues Rezept';
 }
 
+/* ---------------- Startseite: Rezept des Monats ---------------- */
+function pickRecipeOfMonth() {
+  const list = [...state.recipes].sort((a, b) => (a.created || '').localeCompare(b.created || ''));
+  if (!list.length) return null;
+  const d = new Date();
+  return list[(d.getFullYear() * 12 + d.getMonth()) % list.length]; // rotiert monatlich
+}
+
+function buildPostSystemPrompt(skillBody) {
+  return (skillBody ? skillBody + '\n\n' : '') + `# Aufgabe: Influencer-Post „Rezept des Monats“
+Du schreibst für eine Rezept-Bibliothek (Web-App) einen kurzen Monats-Post auf Deutsch.
+Stil: typische Influencer-Sprache – locker, enthusiastisch, bildlich, direkte Ansprache („du“), kurze Sätze, passende Emojis (nicht überladen).
+Ziel: Vorfreude wecken und aktiv zum Kochen/Backen motivieren („Das schaffst du!“).
+Inhalt: Stelle das vorgegebene Rezept des Monats vor – Titel, was daran besonders/lecker ist, wann es passt (Familienessen, schnelles Abendessen, Sonntagskuchen …), plus ein kurzer konkreter Tipp aus dem Rezept.
+Form: NUR der Post-Text als Markdown (Absätze, Highlights fett, Emojis). KEINE H1-Überschrift, keine Einleitung wie „Hier ist der Post“. MAXIMAL 500 Wörter.
+Ende mit Call-to-Action, z. B. „Probier es aus und schreib mir, wie es geschmeckt hat! 👇“`;
+}
+
+/* Erstellt einmal pro Monat automatisch einen neuen Post – nur wenn der Besitzer
+   eingeloggt ist und einen Mistral-Key hat (Leser sehen einfach den letzten Post). */
+async function ensureMonthlyPost() {
+  if (!state.libraryReady || state.postBusy) return;
+  const ym = currentYearMonth();
+  if (state.post && state.post.month === ym) return;
+  if (!state.isOwner || !state.mistralKey || !state.recipes.length) return;
+  state.postBusy = true;
+  App.render();
+  try {
+    const recipe = pickRecipeOfMonth();
+    if (!recipe) throw new Error('Keine Rezepte in der Bibliothek.');
+    const skill = await getSkillBody();
+    const text = await aiChat(buildPostSystemPrompt(skill.body),
+      'Rezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
+    const post = {
+      month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
+      title: 'Rezept des Monats: ' + recipe.title,
+      text, created: nowISO(), updated: nowISO(),
+    };
+    await putFile(state.libraryFull, 'post.json', JSON.stringify(post, null, 2), 'Rezept des Monats ' + ym + ': ' + recipe.title);
+    state.post = post;
+  } catch (e) {
+    console.warn('Monatspost konnte nicht automatisch erstellt werden:', e.message);
+  }
+  state.postBusy = false;
+  App.render();
+}
+
 /* ---------------- App ---------------- */
 window.App = {
 
@@ -335,6 +393,7 @@ window.App = {
       try { await ensureLibrary(); } catch {}
     }
     App.render();
+    ensureMonthlyPost();
   },
 
   openOwnerLogin() {
@@ -375,6 +434,7 @@ window.App = {
       }
       App.closeModal();
       App.render();
+      ensureMonthlyPost();
     } catch (e) {
       state.token = prev;
       $('#login-status').textContent = '';
@@ -706,6 +766,83 @@ window.App = {
 
   printRecipe() { window.print(); },
 
+  openPostEditor() {
+    if (!state.isOwner) { alert('Nur der Besitzer kann den Monats-Post überarbeiten.'); return; }
+    const p = state.post || { month: currentYearMonth(), recipeId: '', recipeTitle: '', title: 'Rezept des Monats', text: '', created: nowISO(), updated: nowISO() };
+    App.openModal(`
+      <h3>✏️ Rezept des Monats – Post überarbeiten</h3>
+      <div class="field"><label>Titel</label><input id="post-title" value="${esc(p.title)}"></div>
+      <div class="field"><label>Rezept</label>
+        <select id="post-recipe">
+          <option value="">(kein Rezept verknüpft)</option>
+          ${state.recipes.map(r => `<option value="${esc(r.id)}" ${p.recipeId === r.id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}
+        </select></div>
+      <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
+        <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
+        <div class="hint" id="post-count"></div></div>
+      <div class="field"><button class="btn small" id="btn-post-regen" onclick="App.regenPost()">✨ Mit KI neu generieren</button>
+        <span class="hint">schreibt einen neuen Influencer-Post zum gewählten Rezept</span></div>
+      <div id="post-status" class="status"></div>
+      <div id="post-error" class="error"></div>
+      <div class="actions">
+        <button class="btn" onclick="App.closeModal()">Abbrechen</button>
+        <button class="btn primary" onclick="App.savePost()">Speichern</button>
+      </div>
+    `);
+    const count = () => { $('#post-count').textContent = wordCount($('#post-text').value) + ' Wörter (max. 500)'; };
+    $('#post-text').addEventListener('input', count);
+    count();
+  },
+
+  async regenPost() {
+    const rid = $('#post-recipe').value;
+    const recipe = state.recipes.find(r => r.id === rid);
+    if (!recipe) { $('#post-error').textContent = 'Bitte zuerst ein Rezept wählen.'; return; }
+    $('#post-error').textContent = '';
+    $('#post-status').innerHTML = '<span class="spinner"></span>KI schreibt neuen Post …';
+    const btn = $('#btn-post-regen'); btn.disabled = true;
+    try {
+      const skill = await getSkillBody();
+      const text = await aiChat(buildPostSystemPrompt(skill.body),
+        'Rezept: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
+      $('#post-text').value = text;
+      $('#post-text').dispatchEvent(new Event('input'));
+      $('#post-title').value = 'Rezept des Monats: ' + recipe.title;
+      $('#post-status').textContent = 'Fertig – Text eingetragen. Wortzahl prüfen und speichern.';
+    } catch (e) {
+      $('#post-error').textContent = 'Fehler: ' + e.message;
+      $('#post-status').textContent = '';
+    }
+    btn.disabled = false;
+  },
+
+  async savePost() {
+    const title = $('#post-title').value.trim() || 'Rezept des Monats';
+    const rid = $('#post-recipe').value;
+    const recipe = state.recipes.find(r => r.id === rid);
+    const text = $('#post-text').value.trim();
+    if (!text) { $('#post-error').textContent = 'Text darf nicht leer sein.'; return; }
+    if (wordCount(text) > 500) { $('#post-error').textContent = 'Zu lang: ' + wordCount(text) + ' Wörter (max. 500 erlaubt).'; return; }
+    $('#post-error').textContent = '';
+    $('#post-status').innerHTML = '<span class="spinner"></span>Wird gespeichert …';
+    try {
+      const prev = state.post || {};
+      const post = {
+        month: prev.month || currentYearMonth(),
+        recipeId: rid, recipeTitle: recipe ? recipe.title : '',
+        title, text,
+        created: prev.created || nowISO(), updated: nowISO(),
+      };
+      await putFile(state.libraryFull, 'post.json', JSON.stringify(post, null, 2), 'Monats-Post speichern: ' + title);
+      state.post = post;
+      App.closeModal();
+      App.render();
+    } catch (e) {
+      $('#post-error').textContent = 'Fehler: ' + e.message;
+      $('#post-status').textContent = '';
+    }
+  },
+
   async copyText(id) {
     const r = state.recipes.find(x => x.id === id);
     if (!r) return;
@@ -723,7 +860,9 @@ window.App = {
     state.route = parseRoute();
     $('#app').innerHTML = viewShell();
     const r = state.route;
-    if (r.name === 'gruppe' && r.a) {
+    if (r.name === 'start') {
+      // Startseite wird bereits in viewMain() gerendert
+    } else if (r.name === 'gruppe' && r.a) {
       if (r.b) App.showRecipeDetail(r.b);
       else App.renderList();
     } else if (r.name === 'bibliothek' && r.a) {
@@ -755,7 +894,7 @@ function viewShell() {
   const newGroupBtn = state.isOwner ? `<button class="btn small" style="margin-top:8px" onclick="App.openGroupModal()">+ Neue Gruppe</button>` : '';
   return `
   <div class="topbar no-print">
-    <span class="logo">🍲 RezeptBibliothek</span>
+    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🍲 RezeptBibliothek</span>
     ${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}
     <span class="spacer"></span>
     ${state.user
@@ -766,6 +905,7 @@ function viewShell() {
   </div>
   <div class="layout">
     <div class="sidebar no-print">
+      <button class="nav-item ${r.name === 'start' ? 'active' : ''}" onclick="App.nav('start')">🏠 Start</button>
       <h3>Bibliothek</h3>
       <button class="nav-item ${r.name === 'bibliothek' ? 'active' : ''}" onclick="App.nav('bibliothek')">📖 Bibliothek (${state.recipes.filter(x => !x.group).length})</button>
       <h3>Gruppen</h3>
@@ -781,6 +921,32 @@ function viewShell() {
   </div>`;
 }
 
+function viewStart() {
+  const p = state.post;
+  const postHtml = p ? `
+    <div class="post-hero">
+      <div class="meta" style="margin-bottom:8px">
+        <span class="badge">✨ Rezept des Monats</span>
+        ${p.month ? `<span class="badge">${esc(fmtMonth(p.month))}</span>` : ''}
+      </div>
+      <h1>${esc(p.title || 'Rezept des Monats')}</h1>
+      <div class="article">${renderMarkdown(p.text || '')}</div>
+      <div class="no-print" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+        ${p.recipeId ? `<button class="btn primary" onclick="App.openRecipe('${esc(p.recipeId)}')">📖 Zum Rezept</button>` : ''}
+        ${state.isOwner ? `<button class="btn small" id="btn-post-edit" onclick="App.openPostEditor()">✏️ Post überarbeiten</button>` : ''}
+      </div>
+      ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Ein neuer Post für diesen Monat wird gerade mit der KI erstellt …</div>' : ''}
+    </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
+  const cats = CATEGORIES.filter(c => c !== 'Alle');
+  return `
+    ${postHtml}
+    <h3 style="margin:28px 0 12px">Kategorien</h3>
+    <div class="cat-grid">
+      ${cats.map(c => `<button class="cat-btn" onclick="App.filterByCategory('${esc(c)}')"><span class="emoji">${CAT_EMOJI[c] || '🍴'}</span><span>${esc(c)}</span></button>`).join('')}
+      <button class="cat-btn all" onclick="App.nav('bibliothek')"><span class="emoji">📚</span><span>Alle Rezepte</span></button>
+    </div>`;
+}
+
 function viewMain() {
   const r = state.route;
   if (!state.libraryReady) {
@@ -789,6 +955,7 @@ function viewMain() {
       <code>${esc(LIBRARY_REPO)}</code> von @${esc(state.owner || '?')} ist noch <b>privat</b>
       (github.com/${esc(state.owner || '?')}/${esc(LIBRARY_REPO)} → Settings → Danger Zone → „Change visibility" → public).</div>`;
   }
+  if (r.name === 'start') return viewStart();
   if (r.name === 'gruppen') {
     if (!state.groups.length) return '<div class="empty">Keine Gruppen.</div>';
     return `<h2>Gruppen</h2><div class="recipe-list">` + state.groups.map(g => `
