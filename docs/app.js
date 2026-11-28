@@ -43,6 +43,7 @@ const state = {
   fallbackSkill: '',
   aiBusy: false,
   viewDevice: null,
+  posts: {},
   post: null,
   postBusy: false,
 };
@@ -203,10 +204,18 @@ async function ensureLibrary() {
         const g = await gh(`/repos/${state.libraryFull}/contents/groups.json`, { auth: false });
         state.groups = JSON.parse(b64dec(g.content));
       } catch { state.groups = []; }
+      state.posts = {};
       try {
-        const p = await gh(`/repos/${state.libraryFull}/contents/post.json`, { auth: false });
-        state.post = JSON.parse(b64dec(p.content));
-      } catch { state.post = null; }
+        const p = await gh(`/repos/${state.libraryFull}/contents/posts.json`, { auth: false });
+        state.posts = JSON.parse(b64dec(p.content)) || {};
+      } catch {
+        try { // Legacy: einzelne post.json übernehmen
+          const p = await gh(`/repos/${state.libraryFull}/contents/post.json`, { auth: false });
+          const single = JSON.parse(b64dec(p.content));
+          if (single && single.month) state.posts = { [single.month]: single };
+        } catch {}
+      }
+      refreshCurrentPost();
     } catch { state.libraryReady = false; }
   } else {
     state.libraryReady = false;
@@ -331,11 +340,21 @@ function extractTitle(markdown) {
 }
 
 /* ---------------- Startseite: Rezept des Monats ---------------- */
-function pickRecipeOfMonth() {
+function addMonths(ym, n) {
+  const p = String(ym).split('-').map(Number);
+  const t = p[0] * 12 + (p[1] - 1) + n;
+  return Math.floor(t / 12) + '-' + String((t % 12) + 1).padStart(2, '0');
+}
+function pickRecipeForMonth(ym) {
   const list = [...state.recipes].sort((a, b) => (a.created || '').localeCompare(b.created || ''));
   if (!list.length) return null;
-  const d = new Date();
-  return list[(d.getFullYear() * 12 + d.getMonth()) % list.length]; // rotiert monatlich
+  const p = String(ym).split('-').map(Number);
+  return list[(p[0] * 12 + (p[1] - 1)) % list.length]; // rotiert monatlich pro Monat
+}
+function refreshCurrentPost() {
+  const ym = currentYearMonth();
+  const keys = Object.keys(state.posts || {}).sort();
+  state.post = (state.posts || {})[ym] || (keys.length ? state.posts[keys[keys.length - 1]] : null);
 }
 
 function buildPostSystemPrompt(skillBody) {
@@ -348,30 +367,35 @@ Form: NUR der Post-Text als Markdown (Absätze, Highlights fett, Emojis). KEINE 
 Ende mit Call-to-Action, z. B. „Probier es aus und schreib mir, wie es geschmeckt hat! 👇“`;
 }
 
-/* Erstellt einmal pro Monat automatisch einen neuen Post – nur wenn der Besitzer
-   eingeloggt ist und einen Mistral-Key hat (Leser sehen einfach den letzten Post). */
-async function ensureMonthlyPost() {
+/* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
+   und die nächsten zwei Monate erstellt, falls sie fehlen – damit auch nach längerer
+   Pause immer ein aktueller Post auf der Startseite steht. Leser sehen den neuesten Post. */
+async function ensureUpcomingPosts() {
   if (!state.libraryReady || state.postBusy) return;
-  const ym = currentYearMonth();
-  if (state.post && state.post.month === ym) return;
   if (!state.isOwner || !state.mistralKey || !state.recipes.length) return;
+  const months = [0, 1, 2].map(n => addMonths(currentYearMonth(), n));
+  const missing = months.filter(ym => !(state.posts || {})[ym]);
+  if (!missing.length) return;
   state.postBusy = true;
   App.render();
   try {
-    const recipe = pickRecipeOfMonth();
-    if (!recipe) throw new Error('Keine Rezepte in der Bibliothek.');
     const skill = await getSkillBody();
-    const text = await aiChat(buildPostSystemPrompt(skill.body),
-      'Rezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post (max. 500 Wörter).');
-    const post = {
-      month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
-      title: 'Rezept des Monats: ' + recipe.title,
-      text, created: nowISO(), updated: nowISO(),
-    };
-    await putFile(state.libraryFull, 'post.json', JSON.stringify(post, null, 2), 'Rezept des Monats ' + ym + ': ' + recipe.title);
-    state.post = post;
+    const sys = buildPostSystemPrompt(skill.body);
+    for (const ym of missing) {
+      const recipe = pickRecipeForMonth(ym);
+      if (!recipe) break;
+      const text = await aiChat(sys,
+        'Monat: ' + ym + ' (' + fmtMonth(ym) + ')\nRezept des Monats: **' + recipe.title + '** (Kategorie: ' + recipe.category + ', Gerät: ' + deviceById(recipe.device).label + ')\n\nRezept-Markdown:\n' + (recipe.markdown || '') + '\n\nSchreibe JETZT den Influencer-Post für ' + fmtMonth(ym) + ' (max. 500 Wörter).');
+      state.posts[ym] = {
+        month: ym, recipeId: recipe.id, recipeTitle: recipe.title,
+        title: 'Rezept des Monats: ' + recipe.title,
+        text, created: nowISO(), updated: nowISO(),
+      };
+    }
+    await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Posts ' + missing.join(', ') + ' erstellt');
+    refreshCurrentPost();
   } catch (e) {
-    console.warn('Monatspost konnte nicht automatisch erstellt werden:', e.message);
+    console.warn('Monats-Posts konnten nicht automatisch erstellt werden:', e.message);
   }
   state.postBusy = false;
   App.render();
@@ -393,7 +417,7 @@ window.App = {
       try { await ensureLibrary(); } catch {}
     }
     App.render();
-    ensureMonthlyPost();
+    ensureUpcomingPosts();
   },
 
   openOwnerLogin() {
@@ -434,7 +458,7 @@ window.App = {
       }
       App.closeModal();
       App.render();
-      ensureMonthlyPost();
+      ensureUpcomingPosts();
     } catch (e) {
       state.token = prev;
       $('#login-status').textContent = '';
@@ -833,8 +857,10 @@ window.App = {
         title, text,
         created: prev.created || nowISO(), updated: nowISO(),
       };
-      await putFile(state.libraryFull, 'post.json', JSON.stringify(post, null, 2), 'Monats-Post speichern: ' + title);
-      state.post = post;
+      state.posts = state.posts || {};
+      state.posts[post.month] = post;
+      await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post speichern: ' + title);
+      refreshCurrentPost();
       App.closeModal();
       App.render();
     } catch (e) {
@@ -935,7 +961,7 @@ function viewStart() {
         ${p.recipeId ? `<button class="btn primary" onclick="App.openRecipe('${esc(p.recipeId)}')">📖 Zum Rezept</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-edit" onclick="App.openPostEditor()">✏️ Post überarbeiten</button>` : ''}
       </div>
-      ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Ein neuer Post für diesen Monat wird gerade mit der KI erstellt …</div>' : ''}
+      ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Neue Monats-Posts (aktueller + die nächsten 2 Monate) werden gerade mit der KI erstellt …</div>' : ''}
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   return `
