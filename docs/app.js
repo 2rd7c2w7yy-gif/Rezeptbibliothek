@@ -42,6 +42,7 @@ const state = {
   favorites: new Set(JSON.parse(localStorage.getItem('rb_favs') || '[]')),
   fallbackSkill: '',
   aiBusy: false,
+  viewDevice: null,
 };
 
 /* ---------------- Helfer ---------------- */
@@ -97,24 +98,58 @@ function yamlVal(v) { return '"' + String(v ?? '').replace(/\\/g, '\\\\').replac
 function yamlKey(line) { const i = line.indexOf(':'); return [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }
 function yamlUnq(v) { v = v.trim(); if (v.startsWith('"') && v.endsWith('"')) return v.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\'); return v; }
 
+/* Drei Geräte-Varianten pro Rezept: Abschnitte "## <Gerät>" im Markdown */
+function splitVariants(body, fallbackDeviceId) {
+  const re = /^## (Freies Kochen|Thermomix \(TM6\/TM7\)|Lidl Monsieur Cuisine)[ \t]*$/gm;
+  const matches = [...String(body).matchAll(re)];
+  const variants = {};
+  for (let i = 0; i < matches.length; i++) {
+    const dev = DEVICES.find(d => d.label === matches[i][1]);
+    if (!dev) continue;
+    const start = matches[i].index + matches[i][0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : body.length;
+    variants[dev.id] = body.slice(start, end).replace(/^---\s*$/gm, '').trim();
+  }
+  const device = (DEVICES.find(d => d.id === fallbackDeviceId) || DEVICES[1]).id;
+  if (Object.keys(variants).length === 3) {
+    return { variants, device, markdown: variants[device] };
+  }
+  const md = String(body).trim();
+  return { variants: { [device]: md }, device, markdown: md };
+}
+function fullDoc(r) {
+  if (r.variants && Object.keys(r.variants).length === 3) {
+    return DEVICES.map(d => '## ' + d.label + '\n\n' + (r.variants[d.id] || '')).join('\n\n---\n\n');
+  }
+  return r.markdown || '';
+}
+
 function encodeRecipeFile(r) {
   const fm = ['---', 'id: ' + yamlVal(r.id), 'title: ' + yamlVal(r.title), 'category: ' + yamlVal(r.category),
     'device: ' + yamlVal(deviceById(r.device).label), 'group: ' + yamlVal(r.group || ''),
     'created: ' + yamlVal(r.created), 'updated: ' + yamlVal(r.updated), '---'];
-  return fm.join('\n') + '\n\n' + r.markdown + '\n';
+  let body = r.markdown || '';
+  if (r.variants && Object.keys(r.variants).length === 3) {
+    body = DEVICES.map(d => '## ' + d.label + '\n\n' + (r.variants[d.id] || '')).join('\n\n---\n\n');
+  }
+  return fm.join('\n') + '\n\n' + body + '\n';
 }
+
+
 function parseRecipeFile(content) {
   const m = String(content).match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   const meta = {};
   if (m) for (const line of m[1].split('\n')) { const [k, v] = yamlKey(line); if (k) meta[k] = yamlUnq(v); }
+  const device = (DEVICES.find(d => d.label === meta.device) || DEVICES[1]).id;
+  const parsed = splitVariants(m ? m[2] : String(content), device);
   return {
     id: meta.id || uid(), title: meta.title || 'Ohne Titel', category: meta.category || 'Allgemein',
-    device: (DEVICES.find(d => d.label === meta.device) || DEVICES[1]).id,
-    group: meta.group || '', favorite: false,
+    device: parsed.device, group: meta.group || '', favorite: false,
     created: meta.created || nowISO(), updated: meta.updated || nowISO(),
-    markdown: m ? m[2].trim() : String(content),
+    variants: parsed.variants, markdown: parsed.markdown,
   };
 }
+
 
 /* ---------------- Repo-Dateien ---------------- */
 async function listRecipes(full) {
@@ -181,9 +216,24 @@ async function getSkillBody() {
   }
   return { body: state.fallbackSkill, source: 'Eingebettete Skill-Kopie' };
 }
-function buildSystemPrompt(skillBody, device) {
-  return skillBody + '\n\n# Zusatz für die API-Nutzung\nGib ausschließlich das fertige Rezept als Markdown-Dokument zurück (Rezepttitel als H1). Keine Einleitung, keine Erklärung.\n\n# Gerät\n' + device.prompt;
+function buildSystemPrompt(skillBody) {
+  return skillBody + `
+
+# Zusatz für die API-Nutzung
+Gib ausschließlich das fertige Rezept als EIN Markdown-Dokument zurück. Keine Einleitung, keine Erklärung.
+
+# Geräte-Varianten (immer alle drei)
+Das Dokument enthält exakt diese drei Abschnitte mit diesen H2-Überschriften in dieser Reihenfolge:
+## Freies Kochen
+## Thermomix (TM6/TM7)
+## Lidl Monsieur Cuisine
+Jede Variante enthält: Rezepttitel als H1, Portionen/Zeiten, Zutaten, Zubereitung – passend zum Gerät
+(Frei: Herd/Topf/Pfanne, keine Geräteangaben; TM6/TM7: Temperatur °C, Stufe, Zeit; Monsieur Cuisine: Rühren/Dämpfen/Kneten/Garen mit Temperatur/Stufe/Zeit).
+Trenne die Varianten mit einer Linie ---.
+`;
 }
+
+
 async function aiChatVision(systemPrompt, userText, images, model) {
   const res = await mistral('/v1/chat/completions', {
     method: 'POST',
@@ -218,8 +268,8 @@ async function aiChat(systemPrompt, userMessage) {
 }
 /* Automatischer 2. KI-Schritt: kritisches Prüfen & Optimieren eines Rezepts */
 async function reviewRecipe(markdown, device, skill) {
-  const sys = buildSystemPrompt(skill.body, device) + "\n\n# Zusatzaufgabe: Kritische Rezeptprüfung\nDu bist ein erfahrener Rezept-Lektor. Prüfe das Rezept kritisch und optimiere es, bevor du es zurückgibst.\n";
-  const user = "Prüfe das folgende Rezept kritisch und optimiere es. Achte besonders auf:\n- Mengenverhältnisse, Hydration (Wasser/Flüssigkeit zu Mehl), Salzgehalt (ca. 2 %), realistische Portionen\n- Garzeiten, Temperaturen und TM-Stufen/Rührstufen: plausibel, sicher, nicht zu hoch/zu lange\n- Gehzeiten und Gärphasen realistisch; Abkühl-/Ruhezeiten\n- Zutatenliste vollständig und konsistent zur Zubereitung (jede Zutat kommt vor, keine Phantom-Zutaten)\n- Klare, kurze Schritte ohne Widersprueche\nAntworte AUSSCHLIESSLICH mit dem verbesserten vollstaendigen Rezept als Markdown (Titel als H1, gleiche Struktur). Wenn alles passt, gib das Rezept unverändert zurück.\n\nRezept:\n" + markdown;
+  const sys = buildSystemPrompt(skill.body) + "\n\n# Zusatzaufgabe: Kritische Rezeptprüfung\nDu bist ein erfahrener Rezept-Lektor. Prüfe das Rezept kritisch und optimiere es, bevor du es zurückgibst.\n";
+  const user = "Prüfe das folgende Rezept kritisch und optimiere es. Achte besonders auf:\n- Mengenverhältnisse, Hydration (Wasser/Flüssigkeit zu Mehl), Salzgehalt (ca. 2 %), realistische Portionen\n- Garzeiten, Temperaturen und TM-Stufen/Rührstufen: plausibel, sicher, nicht zu hoch/zu lange\n- Gehzeiten und Gärphasen realistisch; Abkühl-/Ruhezeiten\n- Zutatenliste vollständig und konsistent zur Zubereitung (jede Zutat kommt vor, keine Phantom-Zutaten)\n- Klare, kurze Schritte ohne Widersprueche\nDie drei Geräte-Abschnitte (## Freies Kochen, ## Thermomix (TM6/TM7), ## Lidl Monsieur Cuisine) müssen erhalten bleiben – optimiere jede Variante für ihr Gerät.\nAntworte AUSSCHLIESSLICH mit dem verbesserten vollstaendigen Rezept als Markdown (Titel als H1, gleiche Struktur). Wenn alles passt, gib das Rezept unverändert zurück.\n\nRezept:\n" + markdown;
   return aiChat(sys, user);
 }
 
@@ -329,6 +379,7 @@ window.App = {
   },
 
   openRecipe(id) {
+    state.viewDevice = null;
     const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
     location.hash = base + '/' + id;
   },
@@ -350,14 +401,22 @@ window.App = {
         <button class="btn small" onclick="App.copyText('${esc(r.id)}')">📋 Text kopieren</button>
         ${ownerButtons}
       </div>
+      <div class="seg no-print" style="max-width:460px;margin-bottom:12px">
+        ${DEVICES.map(d => `<button type="button" class="${(state.viewDevice || r.device) === d.id ? 'active' : ''}" onclick="App.setViewDevice('${d.id}','${esc(r.id)}')">${esc(d.label)}</button>`).join('')}
+      </div>
       <div class="meta" style="margin-bottom:10px">
         <span class="badge">${esc(r.category)}</span>
         <span class="badge device">${esc(deviceById(r.device).label)}</span>
         <span class="badge">${esc(fmtDate(r.updated))}</span>
         ${state.isOwner ? '' : '<span class="badge">öffentlich · nur Lesen</span>'}
       </div>
-      <div id="print-area" class="article">${renderMarkdown(r.markdown)}</div>
+      <div id="print-area" class="article">${renderMarkdown((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown)}</div>
     `;
+  },
+
+  setViewDevice(devId, recipeId) {
+    state.viewDevice = devId;
+    App.showRecipeDetail(recipeId);
   },
 
   async saveRecipe(recipe) {
@@ -422,12 +481,10 @@ window.App = {
     if (!state.isOwner) { alert('Nur der Besitzer kann Rezepte mit der KI erstellen/überarbeiten.'); return; }
     if (state.aiBusy) return;
     const existing = existingId ? state.recipes.find(r => r.id === existingId) : null;
-    const dev = DEVICES.map(d => `<button type="button" class="${state.device === d.id ? 'active' : ''}" onclick="App.setDevice('${d.id}')">${esc(d.short)}</button>`).join('');
     const groupOptions = ['<option value="">Bibliothek</option>']
       .concat(state.groups.map(g => `<option value="${g.id}" ${existing && existing.group === g.id ? 'selected' : ''}>${esc(g.name)}</option>`)).join('');
     App.openModal(`
       <h3>${existing ? 'Rezept mit KI überarbeiten' : 'Neues Rezept mit KI'}</h3>
-      <div class="seg">${dev}</div>
       <div class="field">
         <label>${existing ? 'Änderungswunsch an die KI' : 'Dein Wunsch an die KI'}</label>
         <textarea id="ai-wish" rows="4" placeholder="${existing ? 'z. B. „weniger scharf, mehr Knoblauch“' : 'z. B. „Eine vegane Linsensuppe für 4 Personen, scharf, in 30 Minuten“'}"></textarea>
@@ -456,24 +513,26 @@ window.App = {
     App.setBusy(true);
     try {
       const skill = await getSkillBody();
-      const systemPrompt = buildSystemPrompt(skill.body, device);
+      const systemPrompt = buildSystemPrompt(skill.body);
       let markdown;
       if (existingId) {
         const existing = state.recipes.find(r => r.id === existingId);
         $('#ai-status').textContent = 'KI überarbeitet das Rezept … (' + skill.source + ')';
         markdown = await aiChat(systemPrompt,
-          'Überarbeite das folgende Rezept strikt gemäß diesem Änderungswunsch. Antworte ausschließlich mit dem vollständigen, überarbeiteten Rezept als Markdown.\n\nÄnderungswunsch:\n' + wish + '\n\nAktuelles Rezept:\n' + existing.markdown);
+          'Überarbeite das folgende Rezept strikt gemäß diesem Änderungswunsch. Antworte ausschließlich mit dem vollständigen, überarbeiteten Rezept als Markdown.\n\nÄnderungswunsch:\n' + wish + '\n\nAktuelles Rezept:\n' + fullDoc(existing));
       } else {
         $('#ai-status').textContent = 'Rezept wird erstellt … (' + skill.source + ')';
         markdown = await aiChat(systemPrompt, wish);
       }
       $('#ai-status').textContent = 'Rezept wird kritisch geprüft & optimiert …';
       markdown = await reviewRecipe(markdown, device, skill);
+      const v = splitVariants(markdown, device.id);
       const recipe = {
-        id: existingId || null, title: extractTitle(markdown), category, device: device.id,
+        id: existingId || null, title: extractTitle(v.markdown), category, device: v.device,
         group, created: existingId ? state.recipes.find(r => r.id === existingId).created : nowISO(),
-        markdown,
+        variants: v.variants, markdown: v.markdown,
       };
+
       $('#ai-status').textContent = 'Wird automatisch gespeichert …';
       App.setBusy(false);
       await App.saveRecipe(recipe);   // automatisch speichern, kein Confirm
@@ -488,10 +547,8 @@ window.App = {
   openPhotoAI() {
     if (!state.isOwner) { alert('Nur der Besitzer kann Foto-Rezepte mit der KI erstellen.'); return; }
     if (state.aiBusy) return;
-    const dev = DEVICES.map(d => `<button type="button" class="${state.device === d.id ? 'active' : ''}" onclick="App.setDevice('${d.id}')">${esc(d.short)}</button>`).join('');
     App.openModal(`
       <h3>📷 Foto-Rezept mit KI</h3>
-      <div class="seg">${dev}</div>
       <div class="field">
         <label>Fotos (max. 2 – am Handy pro Feld eines aufnehmen, am Mac Datei(en) wählen)</label>
         <input id="photo-input-1" type="file" accept="image/*" capture="environment">
@@ -545,7 +602,7 @@ window.App = {
       }
       $('#photo-status').textContent = 'Skill wird geladen …';
       const skill = await getSkillBody();
-      const systemPrompt = buildSystemPrompt(skill.body, device);
+      const systemPrompt = buildSystemPrompt(skill.body);
       const userText = (wish ? 'Zusatzwunsch: ' + wish + '\n\n' : '') +
         'Erstelle aus diesen ' + files.length + ' Foto(s) ein vollständiges, realistisches Rezept ' +
         '(du siehst z. B. ein fertiges Gericht oder vorhandene Zutaten). Antworte ausschließlich mit dem Rezept als Markdown (Titel als H1, Portionen, Zutaten, Zubereitung).';
@@ -560,11 +617,13 @@ window.App = {
       }
       $('#photo-status').textContent = 'Rezept wird kritisch geprüft & optimiert …';
       markdown = await reviewRecipe(markdown, device, skill);
+      const v = splitVariants(markdown, device.id);
       const recipe = {
-        id: null, title: extractTitle(markdown), category, device: device.id,
+        id: null, title: extractTitle(v.markdown), category, device: v.device,
         group: state.route.name === 'gruppe' ? state.route.a : '',
-        created: nowISO(), markdown,
+        created: nowISO(), variants: v.variants, markdown: v.markdown,
       };
+
       $('#photo-status').textContent = 'Wird automatisch gespeichert …';
       App.setBusy(false);
       await App.saveRecipe(recipe);
