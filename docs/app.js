@@ -48,6 +48,7 @@ const state = {
   postPlan: {},
   post: null,
   postBusy: false,
+  lastError: '',
 };
 
 /* ---------------- Helfer ---------------- */
@@ -162,15 +163,44 @@ function parseRecipeFile(content) {
 
 
 /* ---------------- Repo-Dateien ---------------- */
+/* Dateiinhalte über raw.githubusercontent.com laden – unterliegt NICHT dem
+   GitHub-API-Rate-Limit (anonym nur 60 Anfragen/h). Nur Verzeichnis-Listings
+   und Schreibzugriffe laufen über die API. */
+const RAW = 'https://raw.githubusercontent.com';
+async function rawGet(full, path) {
+  const res = await fetch(`${RAW}/${full}/main/${path}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('raw ' + res.status + ' ' + res.statusText + ' (' + path + ')');
+  return res.text();
+}
+async function rawJson(full, path) {
+  try { return JSON.parse(await rawGet(full, path)); } catch { return null; }
+}
+
+/* ---------------- LocalStorage-Cache (10 Min.) ---------------- */
+const CACHE_KEY = 'rb_lib_cache_v1';
+const CACHE_TTL = 10 * 60 * 1000;
+function loadCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (c && c.ts && Date.now() - c.ts < CACHE_TTL) return c;
+  } catch {}
+  return null;
+}
+function saveCache() {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({
+      ts: Date.now(), owner: state.owner, libraryFull: state.libraryFull,
+      recipes: state.recipes, groups: state.groups, posts: state.posts, postPlan: state.postPlan,
+    }));
+  } catch {}
+}
 async function listRecipes(full) {
   const list = await gh(`/repos/${full}/contents/recipes`, { auth: false });
-  const out = [];
-  for (const f of (list || [])) {
-    if (!f.name.endsWith('.md')) continue;
-    const file = await gh(`/repos/${full}/contents/recipes/${f.name}`, { auth: false });
-    out.push(parseRecipeFile(b64dec(file.content)));
-  }
-  return out;
+  const files = (list || []).filter(f => f.name.endsWith('.md'));
+  const out = await Promise.all(files.map(async f => {
+    try { return parseRecipeFile(await rawGet(full, 'recipes/' + f.name)); } catch { return null; }
+  }));
+  return out.filter(Boolean);
 }
 async function putFile(full, path, content, message) {
   if (!state.isOwner) throw new Error('Nur der Besitzer darf schreiben.');
@@ -192,45 +222,51 @@ async function deleteFile(full, path, message) {
 
 /* ---------------- Bibliothek (öffentliches Repo) ---------------- */
 async function ensureLibrary() {
-  const appRepo = await gh('/repos/' + APP_REPO, { auth: false });
-  state.owner = appRepo.owner.login;
-  state.libraryFull = state.owner + '/' + LIBRARY_REPO;
-  if (state.user) state.isOwner = state.user.login.toLowerCase() === state.owner.toLowerCase();
-  let exists = true;
-  try { await gh('/repos/' + state.libraryFull, { auth: false }); } catch { exists = false; }
-  if (!exists && state.isOwner) {
-    await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'RezeptBibliothek – öffentliche Bibliothek (nur Besitzer schreibt)' } });
-    await putFile(state.libraryFull, 'recipes/.gitkeep', '', 'init');
-    await putFile(state.libraryFull, 'groups.json', '[]', 'init');
-    exists = true;
+  // 1) Cache zuerst – die App zeigt sofort etwas, auch wenn GitHub gerade rate-limited ist
+  const c = loadCache();
+  if (c && c.libraryFull) {
+    state.owner = c.owner || state.owner;
+    state.libraryFull = c.libraryFull;
+    state.recipes = c.recipes || [];
+    state.groups = c.groups || [];
+    state.posts = c.posts || {};
+    state.postPlan = c.postPlan || {};
+    refreshCurrentPost();
+    state.libraryReady = true;
   }
-  if (exists) {
-    try {
+  // 2) Frisch von GitHub laden (nur wenige API-Calls; Dateiinhalte via raw.githubusercontent.com)
+  try {
+    const appRepo = await gh('/repos/' + APP_REPO, { auth: false });
+    state.owner = appRepo.owner.login;
+    state.libraryFull = state.owner + '/' + LIBRARY_REPO;
+    if (state.user) state.isOwner = state.user.login.toLowerCase() === state.owner.toLowerCase();
+    let exists = true;
+    try { await gh('/repos/' + state.libraryFull, { auth: false }); } catch { exists = false; }
+    if (!exists && state.isOwner) {
+      await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'RezeptBibliothek – öffentliche Bibliothek (nur Besitzer schreibt)' } });
+      await putFile(state.libraryFull, 'recipes/.gitkeep', '', 'init');
+      await putFile(state.libraryFull, 'groups.json', '[]', 'init');
+      exists = true;
+    }
+    if (exists) {
       state.recipes = await listRecipes(state.libraryFull);
       state.libraryReady = true;
-      try {
-        const g = await gh(`/repos/${state.libraryFull}/contents/groups.json`, { auth: false });
-        state.groups = JSON.parse(b64dec(g.content));
-      } catch { state.groups = []; }
-      state.posts = {};
-      try {
-        const p = await gh(`/repos/${state.libraryFull}/contents/posts.json`, { auth: false });
-        state.posts = JSON.parse(b64dec(p.content)) || {};
-      } catch {
-        try { // Legacy: einzelne post.json übernehmen
-          const p = await gh(`/repos/${state.libraryFull}/contents/post.json`, { auth: false });
-          const single = JSON.parse(b64dec(p.content));
-          if (single && single.month) state.posts = { [single.month]: single };
-        } catch {}
+      state.groups = (await rawJson(state.libraryFull, 'groups.json')) || [];
+      state.posts = (await rawJson(state.libraryFull, 'posts.json')) || {};
+      if (!Object.keys(state.posts).length) { // Legacy: einzelne post.json übernehmen
+        const single = await rawJson(state.libraryFull, 'post.json');
+        if (single && single.month) state.posts = { [single.month]: single };
       }
       refreshCurrentPost();
-      try {
-        const pp = await gh(`/repos/${state.libraryFull}/contents/post-plan.json`, { auth: false });
-        state.postPlan = JSON.parse(b64dec(pp.content)) || {};
-      } catch { state.postPlan = {}; }
-    } catch { state.libraryReady = false; }
-  } else {
-    state.libraryReady = false;
+      state.postPlan = (await rawJson(state.libraryFull, 'post-plan.json')) || {};
+      saveCache();
+    } else if (!c) {
+      state.libraryReady = false;
+    }
+    state.lastError = '';
+  } catch (e) {
+    state.lastError = e.message;
+    if (!c) state.libraryReady = false; // mit Cache bleibt die Anzeige trotzdem bestehen
   }
   for (const r of state.recipes) r.favorite = state.favorites.has(r.id);
 }
@@ -1203,7 +1239,12 @@ function viewMain() {
     return `<div class="empty">Die Bibliothek ist noch nicht erreichbar.<br>
       Entweder legt der Besitzer sie gerade an (erstes Besitzer-Login) – oder das Repo
       <code>${esc(LIBRARY_REPO)}</code> von @${esc(state.owner || '?')} ist noch <b>privat</b>
-      (github.com/${esc(state.owner || '?')}/${esc(LIBRARY_REPO)} → Settings → Danger Zone → „Change visibility" → public).</div>`;
+      (github.com/${esc(state.owner || '?')}/${esc(LIBRARY_REPO)} → Settings → Danger Zone → „Change visibility" → public).
+      ${state.lastError ? `<br><br><b>Letzter Fehler:</b> <code>${esc(state.lastError)}</code>` : ''}
+      <br><br><span class="hint">Hinweis: GitHub erlaubt anonymen Zugriffen nur <b>60 API-Anfragen pro Stunde und IP</b>
+      („API rate limit exceeded“) – dann kurz warten oder als Besitzer einloggen (deutlich höheres Limit).
+      Dateiinhalte lädt die App bereits über raw.githubusercontent.com (kein API-Limit); gecachte Daten halten 10 Min.</span>
+      <br><br><button class="btn primary" onclick="localStorage.removeItem('rb_lib_cache_v1');location.reload()">🔄 Cache leeren &amp; erneut versuchen</button></div>`;
   }
   if (r.name === 'start') return viewStart();
   if (r.name === 'gruppen') {
