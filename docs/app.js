@@ -1447,6 +1447,25 @@ function viewShell() {
       👥 ${esc(g.name)}
     </button>`).join('');
   const newGroupBtn = state.isOwner ? `<button class="btn small" style="margin-top:8px" onclick="App.openGroupModal()">+ Neue Gruppe</button>` : '';
+  /* Auf der Startseite keine Kategorie-/Geräte-Filter in der Sidebar:
+     Der Absprung zu den Rezepten erfolgt unten über die großen Knöpfe. */
+  const filterNav = r.name === 'start' ? '' : `      <h3>Kategorie</h3>
+      <select class="side-select mobile-only" onchange="App.setFilter('category', this.value)">
+        ${CATEGORIES.map(c => `<option value="${esc(c)}" ${state.filter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>
+      <div class="desktop-only">
+        ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
+      </div>
+      <h3>Gerät</h3>
+      <select class="side-select mobile-only" onchange="App.setFilter('device', this.value)">
+        <option value="Alle" ${state.filter.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
+        ${DEVICES.map(d => `<option value="${d.id}" ${state.filter.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
+      </select>
+      <div class="desktop-only">
+        <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
+        ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
+      </div>
+`;
   return `
   <div class="topbar no-print">
     <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Kookkist</span>
@@ -1466,22 +1485,7 @@ function viewShell() {
       <h3>Gruppen</h3>
       ${groupsNav || '<div class="hint">Keine Gruppen.</div>'}
       ${newGroupBtn}
-      <h3>Kategorie</h3>
-      <select class="side-select mobile-only" onchange="App.setFilter('category', this.value)">
-        ${CATEGORIES.map(c => `<option value="${esc(c)}" ${state.filter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-      </select>
-      <div class="desktop-only">
-        ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
-      </div>
-      <h3>Gerät</h3>
-      <select class="side-select mobile-only" onchange="App.setFilter('device', this.value)">
-        <option value="Alle" ${state.filter.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
-        ${DEVICES.map(d => `<option value="${d.id}" ${state.filter.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
-      </select>
-      <div class="desktop-only">
-        <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
-        ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
-      </div>
+      ${filterNav}
     </div>
     <div class="main" id="main">${viewMain()}</div>
   </div>`;
