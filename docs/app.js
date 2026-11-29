@@ -1,7 +1,7 @@
 'use strict';
 
 /* =====================================================================
-   Kookkist – Web-App (GitHub Pages, statisch, nur GitHub)
+   Kook Kist – Web-App (GitHub Pages, statisch, nur GitHub)
    - Bibliothek liegt in einem ÖFFENTLICHEN GitHub-Repo → LESEN ohne Login.
    - Nur der Besitzer loggt sich ein (GitHub classic Token, Scope "repo")
      und kann Rezepte per KI erstellen/bearbeiten/löschen + Gruppen anlegen.
@@ -256,13 +256,23 @@ async function ensureLibrary() {
     let exists = true;
     try { await gh('/repos/' + state.libraryFull, { auth: false }); } catch { exists = false; }
     if (!exists && state.isOwner) {
-      await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'Kookkist – öffentliche Bibliothek (nur Besitzer schreibt)' } });
+      await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'Kook Kist – öffentliche Bibliothek (nur Besitzer schreibt)' } });
       await putFile(state.libraryFull, 'recipes/.gitkeep', '', 'init');
       await putFile(state.libraryFull, 'groups.json', '[]', 'init');
       exists = true;
     }
     if (exists) {
-      state.recipes = await listRecipes(state.libraryFull);
+      // Lokal gerade geänderte Einträge gewinnen gegen evtl. noch gecachte raw-CDN-Antworten (5 Min.) –
+      // sonst wären Kategorie-/Foto-Änderungen nach dem Speichern nicht sofort sichtbar.
+      const prevRecipes = state.recipes;
+      const fresh = await listRecipes(state.libraryFull);
+      const byId = new Map(fresh.map(r => [r.id, r]));
+      for (const id of Object.keys(state.tombstones || {})) byId.delete(id); // gelöschte bleiben gelöscht
+      for (const lr of prevRecipes) {
+        const fr = byId.get(lr.id);
+        if (!fr || String(lr.updated || '') > String(fr.updated || '')) byId.set(lr.id, lr);
+      }
+      state.recipes = [...byId.values()];
       state.libraryReady = true;
       state.groups = (await rawJson(state.libraryFull, 'groups.json')) || [];
       state.posts = (await rawJson(state.libraryFull, 'posts.json')) || {};
@@ -520,7 +530,7 @@ async function mistralImageAgentId() {
   if (cached) return cached;
   const agent = await mistral('/v1/agents', { method: 'POST', body: {
     model: 'mistral-medium-latest',
-    name: 'Kookkist Food-Foto',
+    name: 'Kook Kist Food-Foto',
     description: 'Generiert Food-Fotos im festen Profi-Fotografen-Stil.',
     instructions: 'Whenever asked to create an image, call the image_generation tool exactly once and return only the generated image.',
     tools: [{ type: 'image_generation' }],
@@ -683,6 +693,18 @@ window.postImgError = async img => {
   }
 };
 
+/* Rezeptfotos: direkt nach dem Upload kann raw.githubusercontent.com kurz 404/stale liefern –
+   einmal mit frischem Cache-Buster retryen, erst danach ausblenden */
+window.imgRetry = img => {
+  if (!img.dataset.retry) {
+    img.dataset.retry = '1';
+    const base = (img.getAttribute('src') || '').split('?')[0];
+    setTimeout(() => { img.src = base + '?v=retry' + Date.now(); }, 1500);
+  } else {
+    img.style.display = 'none';
+  }
+};
+
 /* Beim Einloggen/Öffnen durch den Besitzer werden automatisch Posts für den aktuellen
    und die nächsten zwei Monate erstellt, falls sie fehlen – damit auch nach längerer
    Pause immer ein aktueller Post auf der Startseite steht. Leser sehen den neuesten Post. */
@@ -825,7 +847,7 @@ window.App = {
     if (!items.length) { listEl.innerHTML = '<div class="empty">Keine Rezepte gefunden.</div>'; return; }
     listEl.innerHTML = items.map(r => `
       <div class="card" onclick="App.openRecipe('${esc(r.id)}')">
-        ${r.image ? `<img class="card-thumb" src="${esc(rawUrl(r.image, r.updated))}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
+        ${r.image ? `<img class="card-thumb" src="${esc(rawUrl(r.image, r.updated))}" alt="" loading="lazy" onerror="imgRetry(this)">` : ''}
         <div class="title">${r.favorite ? '★ ' : ''}${esc(r.title)}</div>
         <div class="meta">
           <span class="badge link" title="Liste auf diese Kategorie filtern" onclick="event.stopPropagation();App.filterByCategory('${esc(r.category)}')">${esc(r.category)}</span>
@@ -868,7 +890,7 @@ window.App = {
         <span class="badge">${esc(fmtDate(r.updated))}</span>
         ${state.isOwner ? '' : '<span class="badge">öffentlich · nur Lesen</span>'}
       </div>
-      <div id="print-area" class="article">${r.image ? `<img class="recipe-img" src="${esc(rawUrl(r.image, r.updated))}" alt="${esc(r.title)}" onerror="this.style.display='none'">` : ''}${renderMarkdown((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown)}</div>
+      <div id="print-area" class="article">${r.image ? `<img class="recipe-img" src="${esc(rawUrl(r.image, r.updated))}" alt="${esc(r.title)}" onerror="imgRetry(this)">` : ''}${renderMarkdown((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown)}</div>
     `;
   },
 
@@ -885,7 +907,7 @@ window.App = {
     App.openModal(`
       <h3>✏️ Rezept bearbeiten</h3>
       <div class="field"><label>Foto</label>
-        ${r.image ? `<img class="recipe-img" style="max-height:170px" src="${esc(rawUrl(r.image, r.updated))}" onerror="this.style.display='none'">` : '<div class="hint">Noch kein Foto.</div>'}
+        ${r.image ? `<img class="recipe-img" style="max-height:170px" src="${esc(rawUrl(r.image, r.updated))}" onerror="imgRetry(this)">` : '<div class="hint">Noch kein Foto.</div>'}
         <label class="btn small" style="margin-top:6px">🖼️ Bild auswählen / 📷 fotografieren<input id="edit-img" type="file" accept="image/*" style="display:none"></label>
         <div class="hint" id="edit-img-name">kein neues Foto ausgewählt – leer lassen = bestehendes behalten (wird automatisch verkleinert, max. 1400 px). Am Handy fragt das System: Kamera, Galerie oder Dateien.</div>
         ${r.image ? `<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="edit-img-del"> Foto entfernen</label>` : ''}
@@ -967,8 +989,11 @@ window.App = {
     await deleteFile(state.libraryFull, `recipes/${id}.md`, 'Rezept löschen');
     if (rr && rr.image) { try { await deleteFile(state.libraryFull, rr.image, 'Rezeptfoto mitgelöscht'); } catch {} }
     state.recipes = state.recipes.filter(x => x.id !== id);
+    state.tombstones = state.tombstones || {}; state.tombstones[id] = Date.now();
     saveCache();
     await ensureLibrary();
+    state.recipes = state.recipes.filter(x => x.id !== id); // nach evtl. veraltetem CDN-Load erneut filtern
+    saveCache();
     history.back();
     App.render();
   },
@@ -1480,7 +1505,7 @@ function viewShell() {
 `;
   return `
   <div class="topbar no-print">
-    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Kookkist</span>
+    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Kook Kist</span>
     ${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}
     <span class="spacer"></span>
     ${state.user
