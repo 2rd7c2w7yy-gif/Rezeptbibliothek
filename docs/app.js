@@ -138,6 +138,7 @@ function fullDoc(r) {
 function encodeRecipeFile(r) {
   const fm = ['---', 'id: ' + yamlVal(r.id), 'title: ' + yamlVal(r.title), 'category: ' + yamlVal(r.category),
     'device: ' + yamlVal(deviceById(r.device).label), 'group: ' + yamlVal(r.group || ''),
+    ...(r.image ? ['image: ' + yamlVal(r.image)] : []),
     'created: ' + yamlVal(r.created), 'updated: ' + yamlVal(r.updated), '---'];
   let body = r.markdown || '';
   if (r.variants && Object.keys(r.variants).length === 3) {
@@ -155,7 +156,7 @@ function parseRecipeFile(content) {
   const parsed = splitVariants(m ? m[2] : String(content), device);
   return {
     id: meta.id || uid(), title: meta.title || 'Ohne Titel', category: meta.category || 'Allgemein',
-    device: parsed.device, group: meta.group || '', favorite: false,
+    device: parsed.device, group: meta.group || '', image: meta.image || '', favorite: false,
     created: meta.created || nowISO(), updated: meta.updated || nowISO(),
     variants: parsed.variants, markdown: parsed.markdown,
   };
@@ -175,6 +176,7 @@ async function rawGet(full, path) {
 async function rawJson(full, path) {
   try { return JSON.parse(await rawGet(full, path)); } catch { return null; }
 }
+const rawUrl = (path, v) => RAW + '/' + state.libraryFull + '/main/' + path + '?v=' + encodeURIComponent(v || '1');
 
 /* ---------------- LocalStorage-Cache (10 Min.) ---------------- */
 const CACHE_KEY = 'rb_lib_cache_v1';
@@ -808,6 +810,7 @@ window.App = {
     if (!items.length) { listEl.innerHTML = '<div class="empty">Keine Rezepte gefunden.</div>'; return; }
     listEl.innerHTML = items.map(r => `
       <div class="card" onclick="App.openRecipe('${esc(r.id)}')">
+        ${r.image ? `<img class="card-thumb" src="${esc(rawUrl(r.image, r.updated))}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
         <div class="title">${r.favorite ? '★ ' : ''}${esc(r.title)}</div>
         <div class="meta">
           <span class="badge link" title="Liste auf diese Kategorie filtern" onclick="event.stopPropagation();App.filterByCategory('${esc(r.category)}')">${esc(r.category)}</span>
@@ -829,6 +832,7 @@ window.App = {
     if (!r) { main.innerHTML = '<div class="empty">Rezept nicht gefunden.</div>'; return; }
     const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
     const ownerButtons = state.isOwner ? `
+        <button class="btn small" id="btn-edit" onclick="App.openRecipeEditor('${esc(r.id)}')">✏️ Bearbeiten</button>
         <button class="btn small" id="btn-ai-revise" ${state.aiBusy ? 'disabled' : ''} onclick="App.openAI('${esc(r.id)}')">Mit KI überarbeiten</button>
         <button class="btn small danger" onclick="App.deleteRecipe('${esc(r.id)}')">Löschen</button>` : '';
     main.innerHTML = `
@@ -849,13 +853,76 @@ window.App = {
         <span class="badge">${esc(fmtDate(r.updated))}</span>
         ${state.isOwner ? '' : '<span class="badge">öffentlich · nur Lesen</span>'}
       </div>
-      <div id="print-area" class="article">${renderMarkdown((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown)}</div>
+      <div id="print-area" class="article">${r.image ? `<img class="recipe-img" src="${esc(rawUrl(r.image, r.updated))}" alt="${esc(r.title)}" onerror="this.style.display='none'">` : ''}${renderMarkdown((r.variants && r.variants[state.viewDevice || r.device]) || r.markdown)}</div>
     `;
   },
 
   setViewDevice(devId, recipeId) {
     state.viewDevice = devId;
     App.showRecipeDetail(recipeId);
+  },
+
+  /* ✏️ Rezept manuell bearbeiten – inkl. Foto-Upload (wird als images/recipe-<id>.jpg gespeichert) */
+  openRecipeEditor(id) {
+    if (!state.isOwner) { alert('Nur der Besitzer kann bearbeiten.'); return; }
+    const r = state.recipes.find(x => x.id === id);
+    if (!r) return;
+    App.openModal(`
+      <h3>✏️ Rezept bearbeiten</h3>
+      <div class="field"><label>Foto</label>
+        ${r.image ? `<img class="recipe-img" style="max-height:170px" src="${esc(rawUrl(r.image, r.updated))}" onerror="this.style.display='none'">` : '<div class="hint">Noch kein Foto.</div>'}
+        <input id="edit-img" type="file" accept="image/*" capture="environment" style="margin-top:6px">
+        <div class="hint">Neues Foto wählen (wird automatisch verkleinert, max. 1400 px) – leer lassen = bestehendes behalten.</div>
+        ${r.image ? `<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="edit-img-del"> Foto entfernen</label>` : ''}
+      </div>
+      <div class="field"><label>Titel</label><input id="edit-title" value="${esc(r.title)}"></div>
+      <div class="field"><label>Kategorie</label>
+        <select id="edit-cat">${CATEGORIES.filter(c => c !== 'Alle').map(c => `<option ${r.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="field"><label>Rezept (Markdown – alle 3 Geräte-Varianten)</label>
+        <textarea id="edit-md" rows="18">${esc(fullDoc(r))}</textarea></div>
+      <div id="edit-status" class="status"></div>
+      <div id="edit-error" class="error"></div>
+      <div class="actions">
+        <button class="btn" onclick="App.closeModal()">Abbrechen</button>
+        <button class="btn primary" id="btn-edit-save" onclick="App.saveRecipeEdit('${esc(r.id)}')">Speichern</button>
+      </div>
+    `);
+  },
+
+  async saveRecipeEdit(id) {
+    const r = state.recipes.find(x => x.id === id);
+    if (!r) return;
+    const title = cleanTitle($('#edit-title').value.trim()) || r.title;
+    const category = $('#edit-cat').value;
+    const v = splitVariants($('#edit-md').value, r.device);
+    let image = r.image || '';
+    $('#edit-error').textContent = '';
+    const status = $('#edit-status');
+    status.innerHTML = '<span class="spinner"></span>Wird gespeichert …';
+    const btn = $('#btn-edit-save'); if (btn) btn.disabled = true;
+    try {
+      const del = $('#edit-img-del');
+      const f = $('#edit-img').files[0];
+      if (del && del.checked) {
+        if (image) { try { await deleteFile(state.libraryFull, image, 'Rezeptfoto entfernt'); } catch {} }
+        image = '';
+      } else if (f) {
+        if (!f.type.startsWith('image/')) throw new Error('Nur Bilddateien erlaubt.');
+        if (f.size > 20 * 1024 * 1024) throw new Error('Bild zu groß (max. 20 MB): ' + f.name);
+        const dataUrl = await fileToImageDataUrl(f, 1400, 0.82);
+        image = 'images/recipe-' + r.id + '.jpg';
+        await putFileB64(state.libraryFull, image, dataUrl.split(',')[1], 'Rezeptfoto: ' + title);
+      }
+      await App.saveRecipe({
+        id: r.id, title, category, device: v.device, group: r.group || '',
+        created: r.created, image, variants: v.variants, markdown: v.markdown,
+      });
+      App.closeModal();
+    } catch (e) {
+      $('#edit-error').textContent = 'Fehler: ' + e.message;
+      status.textContent = '';
+      if (btn) btn.disabled = false;
+    }
   },
 
   async saveRecipe(recipe) {
@@ -872,7 +939,9 @@ window.App = {
   async deleteRecipe(id) {
     if (!state.isOwner) { alert('Nur der Besitzer kann löschen.'); return; }
     if (!confirm('Rezept wirklich löschen?')) return;
+    const rr = state.recipes.find(x => x.id === id);
     await deleteFile(state.libraryFull, `recipes/${id}.md`, 'Rezept löschen');
+    if (rr && rr.image) { try { await deleteFile(state.libraryFull, rr.image, 'Rezeptfoto mitgelöscht'); } catch {} }
     await ensureLibrary();
     history.back();
     App.render();
