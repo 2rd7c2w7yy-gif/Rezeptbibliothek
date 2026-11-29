@@ -435,6 +435,18 @@ function extractImageQuery(raw, title) {
   q = q.split(',').map(s => s.trim()).filter(Boolean).slice(0, 3).join(',');
   return q || fallbackQuery(title);
 }
+function extractIngredients(recipe) {
+  const md = String(recipe.markdown || '');
+  const m = md.match(/#{2,3}\s*Zutaten([\s\S]*?)(?=\n#{1,3}\s|\n---|$)/i);
+  if (!m) return '';
+  return m[1].split('\n').map(l => l.replace(/^[-*]\s*/, '').replace(/^\d+[\d.,]*\s*(g|kg|ml|l|EL|TL|Pck\.?|Prise|St\.?)\s*/i, '').trim())
+    .filter(l => l && l.length > 2).slice(0, 6).join(', ');
+}
+/* Bessere Such-Query fürs Stock-Foto: Gericht + Hauptzutaten */
+function commonsQueryFor(recipe) {
+  const ing = extractIngredients(recipe);
+  return ([recipe.title, ing].filter(Boolean).join(' ')).slice(0, 140);
+}
 function fallbackQuery(title) {
   const t = String(title || '').toLowerCase();
   const map = [
@@ -510,7 +522,7 @@ async function generateImageMistral(prompt) {
   let conv;
   try {
     // 1) direkt: Conversation mit inline tools+model – braucht keine separate Agents-API-Berechtigung
-    conv = await mistral('/v1/conversations', { method: 'POST', body: { model: 'mistral-medium-latest', instructions, tools, inputs, stream: false } });
+    conv = await mistral('/v1/conversations', { method: 'POST', body: { model: 'mistral-large-latest', instructions, tools, inputs, stream: false } });
   } catch (e) {
     if (!/40[134]/.test(e.message)) throw e; // nur bei Berechtigungs-/Not-found-Problemen auf Agent-Flow wechseln
     // 2) Fallback: Agent anlegen (POST /v1/agents) und damit sprechen
@@ -583,7 +595,8 @@ async function generateImageMistral(prompt) {
    Fallback: OpenAI DALL·E 3 (optionaler Key). Wirft bei vorhandenen Keys den echten Fehler;
    ohne jeglichen Key: '' (App zeigt Stock-Foto). */
 async function generatePostImage(ym, recipe) {
-  const prompt = 'A hyper-realistic, appetizing professional food photograph of the German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated and steaming hot.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nCOLOR ACCURACY (CRITICAL): ' + colorHint(recipe) + '. Render every ingredient, glaze, topping and sauce in its TRUE natural color – never recolor the dish (e.g. a lime cheesecake has a GREEN glaze, never red).\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
+  const ing = extractIngredients(recipe);
+  const prompt = 'A hyper-realistic, appetizing professional food photograph of the FINISHED German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated on a plate and steaming hot. The photo must look EXACTLY like this dish would in real life – recognizable as "' + recipe.title + '"' + (ing ? ', with these ingredients visibly used: ' + ing : '') + '.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nCOLOR ACCURACY (CRITICAL): ' + colorHint(recipe) + '. Render every ingredient, glaze, topping and sauce in its TRUE natural color – never recolor the dish (e.g. a lime cheesecake has a GREEN glaze, never red).\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
   let dataUrl = null; const errs = [];
   if (state.mistralKey) {
     try { dataUrl = await generateImageMistral(prompt); }
@@ -1070,6 +1083,10 @@ window.App = {
         <input id="openai-key" type="password" value="${esc(state.openaiKey)}" placeholder="sk-…">
         <div class="hint">Key erstellen: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a> → Create new secret key. Wird nur an api.openai.com gesendet. Ohne Key werden die Post-Fotos als Stock-Fotos geladen. Kosten: ca. 0,04–0,08 $ pro Bild (DALL·E 3).</div>
       </div>
+      <div class="field" style="border-top:1px solid var(--border);padding-top:12px">
+        <button class="btn small danger" onclick="App.logout()">🚪 Abmelden</button>
+        <span class="hint">GitHub-Token lokal löschen und ausloggen (auf dem Handy erreichbar, im Topbar ausgeblendet).</span>
+      </div>
       <div class="actions">
         <button class="btn" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn primary" onclick="App.saveSettings()">Speichern</button>
@@ -1353,7 +1370,7 @@ function viewShell() {
     ${state.user
       ? `<span class="user">${esc(state.user.login)}</span>
          <button class="btn small" onclick="App.openSettings()">⚙️</button>
-         <button class="btn small" onclick="App.logout()">Abmelden</button>`
+         <button class="btn small desktop-only" onclick="App.logout()">Abmelden</button>`
       : `<button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button>`}
   </div>
   <div class="layout">
@@ -1389,7 +1406,8 @@ function viewStart() {
   const p = state.post;
   let imgHtml = '';
   if (p) {
-    const q = p.imageQuery || fallbackQuery(p.recipeTitle);
+    const rec = state.recipes.find(r => r.id === p.recipeId);
+    const q = (rec && commonsQueryFor(rec)) || p.imageQuery || fallbackQuery(p.recipeTitle);
     const lf = 'https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p);
     let src = lf;
     if (p.imageFile) src = 'https://raw.githubusercontent.com/' + state.libraryFull + '/main/' + p.imageFile + '?v=' + encodeURIComponent(p.updated || p.month || '1');

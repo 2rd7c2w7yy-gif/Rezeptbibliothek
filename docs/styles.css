@@ -204,3 +204,10 @@ input, select, textarea { font: inherit; }
 }
 .post-img-ph span { font-size: 20px; font-weight: 700; padding: 0 24px; text-align: center; }
 @media (max-width: 760px) { .post-img-ph { aspect-ratio: 16 / 10; font-size: 38px; } .post-img-ph span { font-size: 17px; } }
+
+/* ---------- Mobile: Topbar bricht sauber um (Abmelden sitzt im ⚙️-Menü) ---------- */
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .topbar .spacer { display: none; }
+  .topbar .user { display: none; }
+}
