@@ -871,11 +871,8 @@ window.App = {
       <h3>✏️ Rezept bearbeiten</h3>
       <div class="field"><label>Foto</label>
         ${r.image ? `<img class="recipe-img" style="max-height:170px" src="${esc(rawUrl(r.image, r.updated))}" onerror="this.style.display='none'">` : '<div class="hint">Noch kein Foto.</div>'}
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
-          <label class="btn small" style="margin:0">📷 Foto aufnehmen<input id="edit-img-cam" type="file" accept="image/*" capture="environment" style="display:none"></label>
-          <label class="btn small" style="margin:0">🖼️ Vorhandenes Foto wählen<input id="edit-img-gal" type="file" accept="image/*" style="display:none"></label>
-        </div>
-        <div class="hint" id="edit-img-name">kein neues Foto ausgewählt – leer lassen = bestehendes behalten (wird automatisch verkleinert, max. 1400 px)</div>
+        <label class="btn small" style="margin-top:6px">🖼️ Bild auswählen / 📷 fotografieren<input id="edit-img" type="file" accept="image/*" style="display:none"></label>
+        <div class="hint" id="edit-img-name">kein neues Foto ausgewählt – leer lassen = bestehendes behalten (wird automatisch verkleinert, max. 1400 px). Am Handy fragt das System: Kamera, Galerie oder Dateien.</div>
         ${r.image ? `<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="edit-img-del"> Foto entfernen</label>` : ''}
       </div>
       <div class="field"><label>Titel</label><input id="edit-title" value="${esc(r.title)}"></div>
@@ -890,12 +887,10 @@ window.App = {
         <button class="btn primary" id="btn-edit-save" onclick="App.saveRecipeEdit('${esc(r.id)}')">Speichern</button>
       </div>
     `);
-    const showName = () => {
-      const f = ($('#edit-img-cam').files[0] || $('#edit-img-gal').files[0]);
+    $('#edit-img').addEventListener('change', () => {
+      const f = $('#edit-img').files[0];
       $('#edit-img-name').textContent = f ? 'Ausgewählt: ' + f.name : 'kein neues Foto ausgewählt – leer lassen = bestehendes behalten';
-    };
-    $('#edit-img-cam').addEventListener('change', showName);
-    $('#edit-img-gal').addEventListener('change', showName);
+    });
   },
 
   async saveRecipeEdit(id) {
@@ -911,7 +906,7 @@ window.App = {
     const btn = $('#btn-edit-save'); if (btn) btn.disabled = true;
     try {
       const del = $('#edit-img-del');
-      const f = ($('#edit-img-cam').files[0] || $('#edit-img-gal').files[0]);
+      const f = $('#edit-img').files[0];
       if (del && del.checked) {
         if (image) { try { await deleteFile(state.libraryFull, image, 'Rezeptfoto entfernt'); } catch {} }
         image = '';
@@ -941,6 +936,11 @@ window.App = {
     if (!recipe.created) recipe.created = nowISO();
     if (!recipe.id) recipe.id = uid();
     await putFile(state.libraryFull, `recipes/${recipe.id}.md`, encodeRecipeFile(recipe), 'Rezept speichern: ' + recipe.title);
+    // lokal sofort übernehmen + Cache aktualisieren (frischer GitHub-Load kann am Rate-Limit scheitern)
+    const fresh = { ...recipe, favorite: state.favorites.has(recipe.id) };
+    const i = state.recipes.findIndex(x => x.id === recipe.id);
+    if (i >= 0) state.recipes[i] = fresh; else state.recipes.unshift(fresh);
+    saveCache();
     await ensureLibrary();
     App.render();
   },
@@ -951,6 +951,8 @@ window.App = {
     const rr = state.recipes.find(x => x.id === id);
     await deleteFile(state.libraryFull, `recipes/${id}.md`, 'Rezept löschen');
     if (rr && rr.image) { try { await deleteFile(state.libraryFull, rr.image, 'Rezeptfoto mitgelöscht'); } catch {} }
+    state.recipes = state.recipes.filter(x => x.id !== id);
+    saveCache();
     await ensureLibrary();
     history.back();
     App.render();
