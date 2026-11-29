@@ -597,6 +597,8 @@ async function generateImageMistral(prompt) {
    Fallback: OpenAI DALL·E 3 (optionaler Key). Wirft bei vorhandenen Keys den echten Fehler;
    ohne jeglichen Key: '' (App zeigt Stock-Foto). */
 async function generatePostImage(ym, recipe) {
+  /* Hat das Rezept ein hochgeladenes Foto, wird dieses zwingend als Post-Foto verwendet (keine KI-Generierung nötig) */
+  if (recipe && recipe.image) return recipe.image;
   const ing = extractIngredients(recipe);
   const prompt = 'A hyper-realistic, appetizing professional food photograph of the FINISHED German dish "' + recipe.title + '" (category: ' + (recipe.category || 'main dish') + '), plated on a plate and steaming hot. The photo must look EXACTLY like this dish would in real life – recognizable as "' + recipe.title + '"' + (ing ? ', with these ingredients visibly used: ' + ing : '') + '.\nDish details: ' + String(recipe.markdown || '').replace(/[#*`>]/g, ' ').slice(0, 400) + '\nCOLOR ACCURACY (CRITICAL): ' + colorHint(recipe) + '. Render every ingredient, glaze, topping and sauce in its TRUE natural color – never recolor the dish (e.g. a lime cheesecake has a GREEN glaze, never red).\nStyle - always identical, as if shot by the same professional food photographer: ' + PHOTO_STYLE + '. Wide hero-banner composition, 16:9.';
   let dataUrl = null; const errs = [];
@@ -1199,7 +1201,7 @@ window.App = {
         </select></div>
       <div class="field"><label>Food-Foto (optional)</label>
         <input id="post-imgurl" value="${esc(p.imageUrl || '')}" placeholder="eigene Bild-URL – überschreibt die automatische Auswahl">
-        <div class="hint">Leer lassen = automatisch: mit Mistral-Key (bzw. optional OpenAI-Key als Fallback) wird das Foto von der KI (FLUX/DALL·E) im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
+        <div class="hint">Hat das gewählte Rezept ein hochgeladenes Foto, wird dieses zwingend als Post-Foto verwendet (vor KI/URL). Leer lassen = automatisch: mit Mistral-Key (bzw. optional OpenAI-Key als Fallback) wird das Foto von der KI (FLUX/DALL·E) im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
       <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
         <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
         <div class="hint" id="post-count"></div></div>
@@ -1262,6 +1264,7 @@ window.App = {
         imageFile: ($('#modal-root').dataset.imageFile || ((prev.recipeId === rid) ? (prev.imageFile || '') : '')),
         created: prev.created || nowISO(), updated: nowISO(),
       };
+      if (recipe && recipe.image) post.imageFile = recipe.image; /* Rezeptfoto zwingend */
       state.posts = state.posts || {};
       state.posts[post.month] = post;
       await putFile(state.libraryFull, 'posts.json', JSON.stringify(state.posts, null, 2), 'Monats-Post speichern: ' + title);
@@ -1286,7 +1289,9 @@ window.App = {
     if (!recipe) { alert('Kein Rezept für diesen Monat gefunden.'); return; }
     const btn = $('#btn-post-img'); if (btn) btn.disabled = true;
     const status = $('#post-img-status');
-    if (status) status.innerHTML = '<span class="spinner"></span>KI generiert neues Foto für „' + esc(p.recipeTitle || p.title) + '“ …';
+    if (status) status.innerHTML = '<span class="spinner"></span>' + (recipe.image
+      ? 'Hochgeladenes Rezeptfoto wird für den Post übernommen …'
+      : 'KI generiert neues Foto für „' + esc(p.recipeTitle || p.title) + '“ …');
     try {
       const f = await generatePostImage(ym, recipe);
       if (!f) throw new Error('kein Bild entstanden (kein Mistral-/OpenAI-Key konfiguriert)');
@@ -1484,14 +1489,17 @@ function viewShell() {
 
 function viewStart() {
   const p = state.post;
+  const postRecipe = p ? state.recipes.find(r => r.id === p.recipeId) : null;
   let imgHtml = '';
   if (p) {
-    const rec = state.recipes.find(r => r.id === p.recipeId);
+    const rec = postRecipe;
     const q = (rec && commonsQueryFor(rec)) || p.imageQuery || fallbackQuery(p.recipeTitle);
     const lf = 'https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p);
     let src = lf;
     if (p.imageFile) src = 'https://raw.githubusercontent.com/' + state.libraryFull + '/main/' + p.imageFile + '?v=' + encodeURIComponent(p.updated || p.month || '1');
     if (p.imageUrl) src = p.imageUrl;
+    /* Rezeptfoto (hochgeladen) hat zwingend Vorrang vor KI-/URL-/Stock-Foto */
+    if (rec && rec.image) src = rawUrl(rec.image, rec.updated || p.updated || '1');
     imgHtml = `<img class="post-img" src="${esc(src)}" data-lf="${esc(lf)}" data-q="${esc(p.recipeTitle || p.title || '')}" data-ph-title="${esc(p.title || '')}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`;
   }
   const postHtml = p ? `
@@ -1507,7 +1515,7 @@ function viewStart() {
         ${p.recipeId ? `<button class="btn primary" onclick="App.openRecipe('${esc(p.recipeId)}')">📖 Zum Rezept</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-edit" onclick="App.openPostEditor()">✏️ Post überarbeiten</button>` : ''}
         ${state.isOwner ? `<button class="btn small" id="btn-post-plan" onclick="App.openPostPlan()">🗓️ Lieblingsrezepte (3 Monate)</button>` : ''}
-        ${state.isOwner ? `<button class="btn small" id="btn-post-img" onclick="App.regenPostImage()" title="Neues KI-Foto (Mistral FLUX, korrekte Farben) für diesen Post generieren">🖼️ Neues Foto generieren</button>` : ''}
+        ${state.isOwner ? `<button class="btn small" id="btn-post-img" onclick="App.regenPostImage()" title="${postRecipe && postRecipe.image ? 'Das hochgeladene Rezeptfoto wird zwingend für den Post verwendet' : 'Neues KI-Foto (Mistral FLUX, korrekte Farben) für diesen Post generieren'}">${postRecipe && postRecipe.image ? '🖼️ Rezeptfoto verwenden' : '🖼️ Neues Foto generieren'}</button>` : ''}
       </div>
       ${state.isOwner ? '<div id="post-img-status" class="status" style="margin-top:8px"></div>' : ''}
       ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Neue Monats-Posts (aktueller + die nächsten 2 Monate) werden gerade mit der KI erstellt …</div>' : ''}
