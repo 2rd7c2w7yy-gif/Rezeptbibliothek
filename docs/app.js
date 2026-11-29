@@ -94,11 +94,22 @@ async function gh(path, { method = 'GET', body, auth = true } = {}) {
 /* ---------------- Mistral API (nur Besitzer) ---------------- */
 async function mistral(path, { method = 'GET', body } = {}) {
   if (!state.mistralKey) throw new Error('Kein Mistral-API-Key hinterlegt (Einstellungen).');
-  const res = await fetch(MISTRAL + path, {
-    method,
-    headers: { 'Authorization': `Bearer ${state.mistralKey}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 120000); // 120 s Timeout
+  let res;
+  try {
+    res = await fetch(MISTRAL + path, {
+      method,
+      headers: { 'Authorization': `Bearer ${state.mistralKey}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    clearTimeout(to);
+    if (e && e.name === 'AbortError') throw new Error('Zeitüberschreitung nach 120 s – die Anfrage (z. B. Fotos) ist evtl. zu groß. Bitte kleinere Fotos wählen.');
+    throw new Error('Netzwerkfehler beim Mistral-Aufruf „' + path + '“ (' + (e && e.message ? e.message : 'Load failed') + '). Internet/WLAN prüfen; bei „Load failed“ mit Fotos: kleinere Bilder wählen – die App verkleinert sie vor dem Versand automatisch.');
+  }
+  clearTimeout(to);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error('Mistral ' + res.status + ' ' + path + ': ' + (data?.error?.message || data?.message || res.statusText));
   return data;
@@ -371,7 +382,9 @@ async function fileToImageDataUrl(file, maxSize = 1600, quality = 0.85) {
     URL.revokeObjectURL(objUrl);
     return canvas.toDataURL('image/jpeg', quality);
   } catch (e) {
-    return readFileAsDataURL(file); // Fallback: Original senden (z. B. HEIC, das der Browser nicht dekodieren kann)
+    // Fallback: Original nur senden, wenn klein genug – sonst schlägt der Versand fehl („Load failed“)
+    if (file.size <= 1500 * 1024) return readFileAsDataURL(file);
+    throw new Error('Bild „' + file.name + '“ konnte nicht verkleinert werden (Format ' + (file.type || 'unbekannt') + ', ' + Math.round(file.size / 1024) + ' KB). Bitte als JPEG/PNG exportieren und erneut wählen.');
   }
 }
 /* Automatischer 2. KI-Schritt: kritisches Prüfen & Optimieren eines Rezepts */
@@ -1072,9 +1085,8 @@ window.App = {
     App.openModal(`
       <h3>📷 Foto-Rezept mit KI</h3>
       <div class="field">
-        <label>Fotos (max. 2 – am Handy pro Feld eines aufnehmen, am Mac Datei(en) wählen; werden vor dem Versand automatisch verkleinert)</label>
-        <input id="photo-input-1" type="file" accept="image/*" capture="environment">
-        <input id="photo-input-2" type="file" accept="image/*" capture="environment" style="margin-top:6px">
+        <label>Fotos (max. 2 – am Handy Kamera/Galerie/Dateien im System-Dialog, mehrere auf einmal auswählbar; am Mac Datei(en) wählen; werden vor dem Versand automatisch verkleinert)</label>
+        <input id="photo-input" type="file" accept="image/*" multiple>
         <div class="hint" id="photo-count">0 Fotos ausgewählt (max. 2)</div>
       </div>
       <div class="field">
@@ -1091,15 +1103,14 @@ window.App = {
       </div>
     `);
     const updateCount = () => {
-      const n = ($('#photo-input-1').files.length > 0 ? 1 : 0) + ($('#photo-input-2').files.length > 0 ? 1 : 0);
-      $('#photo-count').textContent = n + ' Foto(s) ausgewählt (max. 2)';
+      const all = ($('#photo-input').files || []);
+      $('#photo-count').textContent = all.length + ' Foto(s) ausgewählt (max. 2' + (all.length > 2 ? ' – nur die ersten 2 werden verwendet' : '') + ')';
     };
-    $('#photo-input-1').addEventListener('change', updateCount);
-    $('#photo-input-2').addEventListener('change', updateCount);
+    $('#photo-input').addEventListener('change', updateCount);
   },
 
   async runPhotoAI() {
-    const files = [...($('#photo-input-1').files || []), ...($('#photo-input-2').files || [])].slice(0, 2);
+    const files = [...($('#photo-input').files || [])].slice(0, 2);
     if (!files.length) { $('#photo-error').textContent = 'Bitte 1–2 Fotos auswählen.'; return; }
     for (const f of files) {
       if (!f.type.startsWith('image/')) { $('#photo-error').textContent = 'Nur Bilddateien erlaubt.'; return; }
@@ -1114,7 +1125,8 @@ window.App = {
     try {
       const images = [];
       for (const f of files) {
-        const dataUrl = await fileToImageDataUrl(f); // Foto wird vor dem Versand verkleinert (max. 1600 px)
+        // Vor dem Versand klein rechnen (max. 1280 px, JPEG q0.78) – bei 2 Fotos war die Anfrage sonst zu groß („Load failed“)
+        const dataUrl = await fileToImageDataUrl(f, 1280, 0.78);
         images.push({ type: 'image_url', image_url: { url: dataUrl } });
       }
       $('#photo-status').textContent = 'Skill wird geladen …';
