@@ -8,7 +8,7 @@ struct EditRecipeView: View {
     @Bindable var recipe: Recipe
 
     @State private var title = ""
-    @State private var category: RecipeCategory = .general
+    @State private var category: RecipeCategory = .main
     @State private var markdown = ""
 
     var body: some View {
@@ -41,7 +41,7 @@ struct EditRecipeView: View {
             .onAppear {
                 title = recipe.title
                 markdown = recipe.markdown
-                category = RecipeCategory(rawValue: recipe.category) ?? .general
+                category = RecipeCategory(rawValue: recipe.category) ?? .main
             }
         }
     }

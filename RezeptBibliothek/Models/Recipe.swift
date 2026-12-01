@@ -14,7 +14,7 @@ final class Recipe {
     init(
         title: String,
         markdown: String,
-        category: String = RecipeCategory.general.rawValue,
+        category: String = RecipeCategory.main.rawValue,
         device: String = CookingDevice.thermomix.rawValue,
         isFavorite: Bool = false,
         createdAt: Date = .now
@@ -75,7 +75,6 @@ enum CookingDevice: String, CaseIterable, Identifiable, Codable, Sendable {
 
 enum RecipeCategory: String, CaseIterable, Identifiable {
     case all = "Alle"
-    case general = "Allgemein"
     case soup = "Suppen"
     case main = "Hauptgerichte"
     case dessert = "Desserts"

@@ -29,7 +29,7 @@ struct AIRecipeGeneratorView: View {
 
     @State private var wish = ""
     @State private var revisionWish = ""
-    @State private var category: RecipeCategory = .general
+    @State private var category: RecipeCategory = .main
     @State private var phase: Phase = .idle
     @State private var statusMessage = ""
     @State private var resultMarkdown = ""
