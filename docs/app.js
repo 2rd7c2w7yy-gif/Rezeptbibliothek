@@ -1110,9 +1110,9 @@ window.App = {
     App.openModal(`
       <h3>📷 Foto-Rezept mit KI</h3>
       <div class="field">
-        <label>Fotos (max. 2 – am Handy Kamera/Galerie/Dateien im System-Dialog, mehrere auf einmal auswählbar; am Mac Datei(en) wählen; werden vor dem Versand automatisch verkleinert)</label>
+        <label>Fotos (max. 3 – am Handy Kamera/Galerie/Dateien im System-Dialog, mehrere auf einmal auswählbar; am Mac Datei(en) wählen; werden vor dem Versand automatisch verkleinert)</label>
         <input id="photo-input" type="file" accept="image/*" multiple>
-        <div class="hint" id="photo-count">0 Fotos ausgewählt (max. 2)</div>
+        <div class="hint" id="photo-count">0 Fotos ausgewählt (max. 3)</div>
       </div>
       <div class="field">
         <label>Optional: Zusatzwunsch (z. B. „als Auflauf“, „vegetarisch“, „scharf“)</label>
@@ -1129,14 +1129,14 @@ window.App = {
     `);
     const updateCount = () => {
       const all = ($('#photo-input').files || []);
-      $('#photo-count').textContent = all.length + ' Foto(s) ausgewählt (max. 2' + (all.length > 2 ? ' – nur die ersten 2 werden verwendet' : '') + ')';
+      $('#photo-count').textContent = all.length + ' Foto(s) ausgewählt (max. 3' + (all.length > 3 ? ' – nur die ersten 3 werden verwendet' : '') + ')';
     };
     $('#photo-input').addEventListener('change', updateCount);
   },
 
   async runPhotoAI() {
-    const files = [...($('#photo-input').files || [])].slice(0, 2);
-    if (!files.length) { $('#photo-error').textContent = 'Bitte 1–2 Fotos auswählen.'; return; }
+    const files = [...($('#photo-input').files || [])].slice(0, 3);
+    if (!files.length) { $('#photo-error').textContent = 'Bitte 1–3 Fotos auswählen.'; return; }
     for (const f of files) {
       if (!f.type.startsWith('image/')) { $('#photo-error').textContent = 'Nur Bilddateien erlaubt.'; return; }
       if (f.size > 20 * 1024 * 1024) { $('#photo-error').textContent = 'Bild zu groß (max. 20 MB): ' + f.name + ' – wird vor dem Versand automatisch verkleinert.'; return; }
@@ -1148,12 +1148,17 @@ window.App = {
     $('#photo-status').innerHTML = '<span class="spinner"></span>Fotos werden gelesen …';
     App.setBusy(true);
     try {
-      const images = [];
-      for (const f of files) {
-        // Vor dem Versand klein rechnen (max. 1280 px, JPEG q0.78) – bei 2 Fotos war die Anfrage sonst zu groß („Load failed“)
-        const dataUrl = await fileToImageDataUrl(f, 1280, 0.78);
-        images.push({ type: 'image_url', image_url: { url: dataUrl } });
-      }
+      // Fotos vor dem Versand klein rechnen – je mehr Fotos, desto kleiner (sonst „Load failed“/Anfrage zu groß)
+      const maxPx = files.length >= 3 ? 1024 : (files.length === 2 ? 1280 : 1600);
+      const qual = files.length >= 3 ? 0.72 : (files.length === 2 ? 0.78 : 0.85);
+      const prep = async (px, q) => {
+        const imgs = [];
+        for (const f of files) {
+          const dataUrl = await fileToImageDataUrl(f, px, q);
+          imgs.push({ type: 'image_url', image_url: { url: dataUrl } });
+        }
+        return imgs;
+      };
       $('#photo-status').textContent = 'Skill wird geladen …';
       const skill = await getSkillBody();
       const systemPrompt = buildSystemPrompt(skill.body);
@@ -1161,14 +1166,25 @@ window.App = {
         'Erstelle aus diesen ' + files.length + ' Foto(s) ein vollständiges, realistisches Rezept ' +
         '(du siehst z. B. ein fertiges Gericht oder vorhandene Zutaten). Antworte ausschließlich mit dem Rezept als Markdown (Titel als H1, Portionen, Zutaten, Zubereitung).';
       $('#photo-status').textContent = 'KI analysiert die Fotos und erstellt das Rezept … (' + skill.source + ')';
-      let markdown;
       const visionModels = ['mistral-large-latest', 'pixtral-large-latest', 'pixtral-12b-2409'];
-      const errs = [];
-      for (const m of visionModels) {
-        try { markdown = await aiChatVision(systemPrompt, userText, images, m); break; }
-        catch (e) { errs.push(m + ': ' + e.message); }
+      const tryVision = async images => {
+        const errs = [];
+        for (const m of visionModels) {
+          try { return await aiChatVision(systemPrompt, userText, images, m); }
+          catch (e) { errs.push(m + ': ' + e.message); }
+        }
+        throw new Error('Vision-KI fehlgeschlagen – ' + errs.join(' | '));
+      };
+      let markdown;
+      try {
+        markdown = await tryVision(await prep(maxPx, qual));
+      } catch (e) {
+        // Netzwerk-/größenbedingter Fehler: einmal mit deutlich kleineren Bildern erneut versuchen
+        if (/Netzwerkfehler|Load failed|Zeitüberschreitung|413|too large|payload/i.test(e.message)) {
+          $('#photo-status').textContent = 'Anfrage zu groß – Fotos werden kleiner gerechnet und erneut gesendet …';
+          markdown = await tryVision(await prep(960, 0.65));
+        } else throw e;
       }
-      if (!markdown) throw new Error('Vision-KI fehlgeschlagen – ' + errs.join(' | '));
       $('#photo-status').textContent = 'Rezept wird kritisch geprüft & optimiert …';
       markdown = await reviewRecipe(markdown, device, skill);
       const v = splitVariants(markdown, device.id);
