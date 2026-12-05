@@ -1,7 +1,7 @@
 'use strict';
 
 /* =====================================================================
-   Kook Kist – Web-App (GitHub Pages, statisch, nur GitHub)
+   Maltes Kook Kist – Web-App (GitHub Pages, statisch, nur GitHub)
    - Bibliothek liegt in einem ÖFFENTLICHEN GitHub-Repo → LESEN ohne Login.
    - Nur der Besitzer loggt sich ein (GitHub classic Token, Scope "repo")
      und kann Rezepte per KI erstellen/bearbeiten/löschen + Gruppen anlegen.
@@ -256,7 +256,7 @@ async function ensureLibrary() {
     let exists = true;
     try { await gh('/repos/' + state.libraryFull, { auth: false }); } catch { exists = false; }
     if (!exists && state.isOwner) {
-      await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'Kook Kist – öffentliche Bibliothek (nur Besitzer schreibt)' } });
+      await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'Maltes Kook Kist – öffentliche Bibliothek (nur Besitzer schreibt)' } });
       await putFile(state.libraryFull, 'recipes/.gitkeep', '', 'init');
       await putFile(state.libraryFull, 'groups.json', '[]', 'init');
       exists = true;
@@ -530,7 +530,7 @@ async function mistralImageAgentId() {
   if (cached) return cached;
   const agent = await mistral('/v1/agents', { method: 'POST', body: {
     model: 'mistral-medium-latest',
-    name: 'Kook Kist Food-Foto',
+    name: 'Maltes Kook Kist Food-Foto',
     description: 'Generiert Food-Fotos im festen Profi-Fotografen-Stil.',
     instructions: 'Whenever asked to create an image, call the image_generation tool exactly once and return only the generated image.',
     tools: [{ type: 'image_generation' }],
@@ -1521,7 +1521,7 @@ function viewShell() {
 `;
   return `
   <div class="topbar no-print">
-    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Kook Kist</span>
+    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
     ${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}
     <span class="spacer"></span>
     ${state.user
