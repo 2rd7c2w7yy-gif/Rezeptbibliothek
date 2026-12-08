@@ -467,11 +467,6 @@ function extractIngredients(recipe) {
   return m[1].split('\n').map(l => l.replace(/^[-*]\s*/, '').replace(/^\d+[\d.,]*\s*(g|kg|ml|l|EL|TL|Pck\.?|Prise|St\.?)\s*/i, '').trim())
     .filter(l => l && l.length > 2).slice(0, 6).join(', ');
 }
-/* Bessere Such-Query fürs Stock-Foto: Gericht + Hauptzutaten */
-function commonsQueryFor(recipe) {
-  const ing = extractIngredients(recipe);
-  return ([recipe.title, ing].filter(Boolean).join(' ')).slice(0, 140);
-}
 function fallbackQuery(title) {
   const t = String(title || '').toLowerCase();
   const map = [
@@ -485,7 +480,6 @@ function fallbackQuery(title) {
   for (const [de, en] of map) if (t.includes(de)) return en + ',food';
   return 'gourmet food,dish,steam';
 }
-const lockFor = p => { let h = 7; const s = (p.recipeId || '') + '|' + (p.month || ''); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991; return h; };
 
 /* Fixer Stil-Suffix, damit jedes Monats-Foto aussieht, als hätte IMMER derselbe
    Profi-Fotograf es aufgenommen (einheitlicher Look über alle Posts hinweg). */
@@ -618,7 +612,7 @@ async function generateImageMistral(prompt) {
 /* Generiert das Food-Foto per KI und speichert es komprimiert als images/post-<Monat>.jpg
    im öffentlichen Bibliotheks-Repo. Primär: Mistral image_generation (FLUX, gleicher Key).
    Fallback: OpenAI DALL·E 3 (optionaler Key). Wirft bei vorhandenen Keys den echten Fehler;
-   ohne jeglichen Key: '' (App zeigt Stock-Foto). */
+   ohne jeglichen Key: '' (App zeigt gestalteten Platzhalter). */
 async function generatePostImage(ym, recipe) {
   /* Hat das Rezept ein hochgeladenes Foto, wird dieses zwingend als Post-Foto verwendet (keine KI-Generierung nötig) */
   if (recipe && recipe.image) return recipe.image;
@@ -644,7 +638,7 @@ async function generatePostImage(ym, recipe) {
     } catch (e) { errs.push('OpenAI: ' + e.message); console.warn('OpenAI images:', e.message); }
   }
   if (!dataUrl) {
-    if (!state.mistralKey && !state.openaiKey) return ''; // kein Key -> Stock-Foto-Fallback
+    if (!state.mistralKey && !state.openaiKey) return ''; // kein Key -> '' (Platzhalter, keine Stockfotos)
     throw new Error(errs.join(' | ') || 'unbekannter Fehler');
   }
   const small = await compressImageB64(dataUrl);
@@ -654,42 +648,23 @@ async function generatePostImage(ym, recipe) {
 }
 async function generatePostImageSafe(ym, recipe) {
   try { return (await generatePostImage(ym, recipe)) || ''; }
-  catch (e) { console.warn('KI-Food-Foto fehlgeschlagen (Fallback: Stock-Foto):', e.message); return ''; }
+  catch (e) { console.warn('KI-Food-Foto fehlgeschlagen (Fallback: Platzhalter):', e.message); return ''; }
 }
 
-/* Sucht ein passendes Food-Foto zu einem Suchbegriff auf Wikimedia Commons (CORS-offen, zuverlässig) */
-async function commonsImage(query) {
-  try {
-    const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='
-      + encodeURIComponent(query + ' food dish') + '&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url|size&iiurlwidth=1600&format=json&origin=*';
-    const data = await (await fetch(url)).json();
-    const cands = Object.values(data?.query?.pages || {})
-      .map(p => p.imageinfo && p.imageinfo[0])
-      .filter(ii => ii && ii.thumburl && ii.width >= 900 && ii.width >= ii.height * 1.15 && /\.(jpe?g|png)$/i.test(ii.thumburl));
-    cands.sort((a, b) => (b.width * b.height) - (a.width * a.height));
-    return cands.length ? cands[0].thumburl : null;
-  } catch { return null; }
-}
-
-/* Fallback-Kette fürs Hero-Bild: KI-Bild/eigene URL -> Wikimedia Commons (Foto zum Gericht)
-   -> loremflickr -> generisches loremflickr -> gestalteter Platzhalter (nie mehr leer) */
-window.postImgError = async img => {
-  const fb = img.dataset.fb || '0';
-  const lf = img.dataset.lf || 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42';
-  if (fb === '0') {
-    img.dataset.fb = img.dataset.q ? '1' : '2';
-    if (img.dataset.q) {
-      const c = await commonsImage(img.dataset.q);
-      if (c) { img.src = c; return; }
-    }
-    img.src = lf; return;
+/* Hero-Bild: NUR selbst erstellte Fotos (Upload/KI/eigene URL) – keine Stock-/Fremdfotos.
+   Bei 404 direkt nach dem Upload einmal mit frischem Cache-Buster retryen, danach gestalteter
+   Platzhalter (nie leer, nie Fremd-Foto). */
+window.postImgError = img => {
+  if (!img.dataset.retry) {
+    img.dataset.retry = '1';
+    const base = (img.getAttribute('src') || '').split('?')[0];
+    setTimeout(() => { img.src = base + '?v=retry' + Date.now(); }, 1500);
+    return;
   }
-  if (fb === '1') { img.dataset.fb = '2'; img.src = lf; return; }
-  if (fb === '2') { img.dataset.fb = '3'; img.src = 'https://loremflickr.com/1280/720/gourmet,food,steam?lock=42'; return; }
   img.style.display = 'none';
   if (!img.dataset.ph) {
     img.dataset.ph = '1';
-    img.insertAdjacentHTML('afterend', '<div class="post-img-ph">🍽️<span>' + (img.dataset.phTitle || '') + '</span></div>');
+    img.insertAdjacentHTML('afterend', '<div class="post-img-ph">🧽<span>' + (img.dataset.phTitle || '') + '</span></div>');
   }
 };
 
@@ -1216,7 +1191,7 @@ window.App = {
       <div class="field">
         <label>OpenAI API-Key (optional – nur Fallback für Food-Fotos; primär nutzt die App Mistral image_generation mit deinem Mistral-Key)</label>
         <input id="openai-key" type="password" value="${esc(state.openaiKey)}" placeholder="sk-…">
-        <div class="hint">Key erstellen: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a> → Create new secret key. Wird nur an api.openai.com gesendet. Ohne Key werden die Post-Fotos als Stock-Fotos geladen. Kosten: ca. 0,04–0,08 $ pro Bild (DALL·E 3).</div>
+        <div class="hint">Key erstellen: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a> → Create new secret key. Wird nur an api.openai.com gesendet. Ohne Key wird ein gestalteter Platzhalter angezeigt (nur selbst erstellte Fotos). Kosten: ca. 0,04–0,08 $ pro Bild (DALL·E 3).</div>
       </div>
       <div class="field" style="border-top:1px solid var(--border);padding-top:12px">
         <button class="btn small danger" onclick="App.logout()">🚪 Abmelden</button>
@@ -1254,7 +1229,7 @@ window.App = {
         </select></div>
       <div class="field"><label>Food-Foto (optional)</label>
         <input id="post-imgurl" value="${esc(p.imageUrl || '')}" placeholder="eigene Bild-URL – überschreibt die automatische Auswahl">
-        <div class="hint">Hat das gewählte Rezept ein hochgeladenes Foto, wird dieses zwingend als Post-Foto verwendet (vor KI/URL). Leer lassen = automatisch: mit Mistral-Key (bzw. optional OpenAI-Key als Fallback) wird das Foto von der KI (FLUX/DALL·E) im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne Key wird ein passendes Stock-Foto geladen (${esc(p.imageQuery || fallbackQuery(p.recipeTitle))}). Eigene URL oben überschreibt beides.</div></div>
+        <div class="hint">Hat das gewählte Rezept ein hochgeladenes Foto, wird dieses zwingend als Post-Foto verwendet (vor KI/URL). Leer lassen = automatisch: mit Mistral-Key (bzw. optional OpenAI-Key als Fallback) wird das Foto von der KI (FLUX/DALL·E) im immer gleichen Profi-Fotografen-Stil generiert und im Repo gespeichert${p.imageFile ? ' (aktuell: ' + esc(p.imageFile) + ')' : ''}; ohne eigenes/KI-Foto wird ein gestalteter Platzhalter angezeigt – nur selbst erstellte Fotos, keine Stockfotos. Eigene URL oben überschreibt beides.</div></div>
       <div class="field"><label>Post-Text (Markdown, max. 500 Wörter)</label>
         <textarea id="post-text" rows="14">${esc(p.text)}</textarea>
         <div class="hint" id="post-count"></div></div>
@@ -1550,14 +1525,15 @@ function viewStart() {
   let imgHtml = '';
   if (p) {
     const rec = postRecipe;
-    const q = (rec && commonsQueryFor(rec)) || p.imageQuery || fallbackQuery(p.recipeTitle);
-    const lf = 'https://loremflickr.com/1280/720/' + encodeURIComponent(q) + '?lock=' + lockFor(p);
-    let src = lf;
+    /* Nur selbst erstellte Fotos: hochgeladenes Rezeptfoto (zwingend) > KI-/Post-Foto (imageFile) > eigene URL.
+       Sonst gestalteter Platzhalter – keine Stock-/Fremdfotos (Wikimedia/loremflickr). */
+    let src = '';
     if (p.imageFile) src = 'https://raw.githubusercontent.com/' + state.libraryFull + '/main/' + p.imageFile + '?v=' + encodeURIComponent(p.updated || p.month || '1');
     if (p.imageUrl) src = p.imageUrl;
-    /* Rezeptfoto (hochgeladen) hat zwingend Vorrang vor KI-/URL-/Stock-Foto */
     if (rec && rec.image) src = rawUrl(rec.image, rec.updated || p.updated || '1');
-    imgHtml = `<img class="post-img" src="${esc(src)}" data-lf="${esc(lf)}" data-q="${esc(p.recipeTitle || p.title || '')}" data-ph-title="${esc(p.title || '')}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`;
+    imgHtml = src
+      ? `<img class="post-img" src="${esc(src)}" data-ph-title="${esc(p.title || '')}" alt="${esc(p.title || 'Rezept des Monats')}" loading="lazy" onerror="postImgError(this)">`
+      : `<div class="post-img-ph">🧽<span>${esc(p.title || '')}</span></div>`;
   }
   const postHtml = p ? `
     <div class="post-hero">
