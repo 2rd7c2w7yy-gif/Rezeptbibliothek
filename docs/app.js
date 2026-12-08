@@ -562,6 +562,13 @@ async function generateImageMistral(prompt) {
     const walk = o => {
       if (!o || found) return;
       if (Array.isArray(o)) { o.forEach(walk); return; }
+      if (typeof o === 'string' && o.length > 20) {
+        // Mistral liefert das Bild oft als JSON-String in info.result: {"url": "https://.../image.jpg?sig=..."}
+        const m = o.match(/"url"\s*:\s*"(https?:\/\/[^"]+)"/);
+        if (m && /image|blob|\.jpe?g|\.png|files/i.test(m[1])) { found = { url: m[1] }; return; }
+        if (/^https?:\/\/\S+\.(jpe?g|png)(\?\S*)?$/i.test(o)) { found = { url: o }; return; }
+        return;
+      }
       if (typeof o === 'object') {
         if (o.type === 'tool_file' && o.file_id) { found = { id: o.file_id }; return; }
         if (o.type === 'image_url' && o.image_url && o.image_url.url) { found = { url: o.image_url.url }; return; }
@@ -596,15 +603,24 @@ async function generateImageMistral(prompt) {
       '. Outputs: ' + JSON.stringify((conv?.outputs || []).map(o => o.type + (o.name ? ':' + o.name : ''))) +
       ' – Antwort: ' + JSON.stringify(conv).slice(0, 400));
   }
+  const mimeOf = buf => {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xFF && b[1] === 0xD8) return 'image/jpeg';
+    if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+    if (b[0] === 0x47 && b[1] === 0x49) return 'image/gif';
+    return 'image/png';
+  };
   let dataUrl;
   if (ref.url) {
     const r = await fetch(ref.url);
     if (!r.ok) throw new Error('Bild-URL: ' + r.status + ' ' + r.statusText);
-    dataUrl = 'data:image/png;base64,' + bufToB64(await r.arrayBuffer());
+    const buf = await r.arrayBuffer();
+    dataUrl = 'data:' + mimeOf(buf) + ';base64,' + bufToB64(buf);
   } else {
     const res = await fetch(MISTRAL + '/v1/files/' + ref.id + '/content', { headers: { 'Authorization': 'Bearer ' + state.mistralKey, 'Accept': 'application/octet-stream' } });
     if (!res.ok) throw new Error('files/content: ' + res.status + ' ' + res.statusText);
-    dataUrl = 'data:image/png;base64,' + bufToB64(await res.arrayBuffer());
+    const buf = await res.arrayBuffer();
+    dataUrl = 'data:' + mimeOf(buf) + ';base64,' + bufToB64(buf);
   }
   return dataUrl;
 }
