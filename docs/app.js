@@ -1523,8 +1523,19 @@ function viewStart() {
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
   const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
+  /* Highlight-Rezepte: 3 Kacheln, bei jedem Aufruf neue Zufallsauswahl aus den Favoriten (Rest ggf. aus allen Rezepten) */
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  const favs = state.recipes.filter(r => state.favorites.has(r.id));
+  const picks = shuffle([...favs]).slice(0, 3);
+  if (picks.length < 3) picks.push(...shuffle(state.recipes.filter(r => !state.favorites.has(r.id))).slice(0, 3 - picks.length));
+  const highlightHtml = picks.length ? `<div class="hl-label no-print">✨ Highlight-Rezepte</div>
+    <div class="hl-grid no-print">${picks.map(r => `<div class="hl-card" onclick="App.openRecipe('${esc(r.id)}')" title="${esc(r.title)}">
+      ${r.image ? `<img class="hl-thumb" src="${esc(rawUrl(r.image, r.updated))}" alt="" loading="lazy" onerror="imgRetry(this)">` : '<div class="hl-thumb hl-noimg">🍽️</div>'}
+      <div class="hl-body"><div class="hl-title">${state.favorites.has(r.id) ? '★ ' : ''}${esc(r.title)}</div><span class="badge">${esc(r.category)}</span></div>
+    </div>`).join('')}</div>` : '';
   return `
     ${headerHtml}
+    ${highlightHtml}
     ${postHtml}
     <h2 style="margin:30px 0 14px">Hier findest du mehr Rezepte</h2>
     <div class="cat-grid">
