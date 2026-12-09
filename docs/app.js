@@ -36,7 +36,6 @@ const state = {
   mistralKey: localStorage.getItem('mistral_key') || '',
   openaiKey: localStorage.getItem('openai_key') || '',
   recipes: [],
-  groups: [],
   route: parseRoute(),
   filter: { q: '', category: 'Alle', device: 'Alle' },
   device: localStorage.getItem('rb_device') || 'thermomix',
@@ -148,7 +147,7 @@ function fullDoc(r) {
 
 function encodeRecipeFile(r) {
   const fm = ['---', 'id: ' + yamlVal(r.id), 'title: ' + yamlVal(r.title), 'category: ' + yamlVal(r.category),
-    'device: ' + yamlVal(deviceById(r.device).label), 'group: ' + yamlVal(r.group || ''),
+    'device: ' + yamlVal(deviceById(r.device).label),
     ...(r.image ? ['image: ' + yamlVal(r.image)] : []),
     'created: ' + yamlVal(r.created), 'updated: ' + yamlVal(r.updated), '---'];
   let body = r.markdown || '';
@@ -167,7 +166,7 @@ function parseRecipeFile(content) {
   const parsed = splitVariants(m ? m[2] : String(content), device);
   return {
     id: meta.id || uid(), title: meta.title || 'Ohne Titel', category: meta.category || 'Hauptgerichte',
-    device: parsed.device, group: meta.group || '', image: meta.image || '', favorite: false,
+    device: parsed.device, image: meta.image || '', favorite: false,
     created: meta.created || nowISO(), updated: meta.updated || nowISO(),
     variants: parsed.variants, markdown: parsed.markdown,
   };
@@ -203,7 +202,7 @@ function saveCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       ts: Date.now(), owner: state.owner, libraryFull: state.libraryFull,
-      recipes: state.recipes, groups: state.groups, posts: state.posts, postPlan: state.postPlan,
+      recipes: state.recipes, posts: state.posts, postPlan: state.postPlan,
     }));
   } catch {}
 }
@@ -241,7 +240,6 @@ async function ensureLibrary() {
     state.owner = c.owner || state.owner;
     state.libraryFull = c.libraryFull;
     state.recipes = c.recipes || [];
-    state.groups = c.groups || [];
     state.posts = c.posts || {};
     state.postPlan = c.postPlan || {};
     refreshCurrentPost();
@@ -258,7 +256,6 @@ async function ensureLibrary() {
     if (!exists && state.isOwner) {
       await gh('/user/repos', { method: 'POST', body: { name: LIBRARY_REPO, public: true, auto_init: true, description: 'Maltes Kook Kist – öffentliche Bibliothek (nur Besitzer schreibt)' } });
       await putFile(state.libraryFull, 'recipes/.gitkeep', '', 'init');
-      await putFile(state.libraryFull, 'groups.json', '[]', 'init');
       exists = true;
     }
     if (exists) {
@@ -274,7 +271,6 @@ async function ensureLibrary() {
       }
       state.recipes = [...byId.values()];
       state.libraryReady = true;
-      state.groups = (await rawJson(state.libraryFull, 'groups.json')) || [];
       state.posts = (await rawJson(state.libraryFull, 'posts.json')) || {};
       if (!Object.keys(state.posts).length) { // Legacy: einzelne post.json übernehmen
         const single = await rawJson(state.libraryFull, 'post.json');
@@ -810,16 +806,16 @@ window.App = {
     state.filter[key] = value;
     if (key === 'q') { App.renderList(); return; }
     const r = state.route;
-    const inDetail = (r.name === 'bibliothek' && r.a) || (r.name === 'gruppe' && r.a && r.b);
+    const inDetail = (r.name === 'bibliothek' && r.a);
     if (inDetail) {
-      const base = r.name === 'gruppe' ? `#/gruppe/${r.a}` : '#/bibliothek';
+      const base = '#/bibliothek';
       if (location.hash !== base) { location.hash = base; return; } // hashchange rendert die Liste mit Filter
     }
     App.render();
   },
   filterByCategory(cat) {
     state.filter.category = cat;
-    const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
+    const base = '#/bibliothek';
     location.hash = base;
   },
   setDevice(id) { state.device = id; localStorage.setItem('rb_device', id); App.render(); },
@@ -828,9 +824,7 @@ window.App = {
     const listEl = $('#recipe-list');
     if (!listEl) return;
     const { q, category, device } = state.filter;
-    let items = state.route.name === 'gruppe'
-      ? state.recipes.filter(r => r.group === state.route.a)
-      : state.recipes.filter(r => !r.group);
+    let items = state.recipes;
     if (q) items = items.filter(r => (r.title + ' ' + r.markdown).toLowerCase().includes(q.toLowerCase()));
     if (category !== 'Alle') items = items.filter(r => r.category === category);
     if (device !== 'Alle') items = items.filter(r => r.device === device);
@@ -850,7 +844,7 @@ window.App = {
 
   openRecipe(id) {
     state.viewDevice = null;
-    const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
+    const base = '#/bibliothek';
     location.hash = base + '/' + id;
   },
 
@@ -858,7 +852,7 @@ window.App = {
     const r = state.recipes.find(x => x.id === id);
     const main = $('#main');
     if (!r) { main.innerHTML = '<div class="empty">Rezept nicht gefunden.</div>'; return; }
-    const base = state.route.name === 'gruppe' ? `#/gruppe/${state.route.a}` : '#/bibliothek';
+    const base = '#/bibliothek';
     const ownerButtons = state.isOwner ? `
         <button class="btn small" id="btn-edit" onclick="App.openRecipeEditor('${esc(r.id)}')">✏️ Bearbeiten</button>
         <button class="btn small" id="btn-ai-revise" ${state.aiBusy ? 'disabled' : ''} onclick="App.openAI('${esc(r.id)}')">Mit KI überarbeiten</button>
@@ -946,7 +940,7 @@ window.App = {
         await putFileB64(state.libraryFull, image, dataUrl.split(',')[1], 'Rezeptfoto: ' + title);
       }
       await App.saveRecipe({
-        id: r.id, title, category, device: v.device, group: r.group || '',
+        id: r.id, title, category, device: v.device,
         created: r.created, image, variants: v.variants, markdown: v.markdown,
       });
       App.closeModal();
@@ -996,30 +990,6 @@ window.App = {
     App.render();
   },
 
-  openGroupModal() {
-    if (!state.isOwner) { alert('Nur der Besitzer kann Gruppen erstellen.'); return; }
-    App.openModal(`
-      <h3>Neue Gruppe</h3>
-      <div class="field"><label>Gruppenname</label><input id="group-name" placeholder="z. B. Familie"></div>
-      <div id="group-error" class="error"></div>
-      <div class="actions">
-        <button class="btn" onclick="App.closeModal()">Abbrechen</button>
-        <button class="btn primary" onclick="App.createGroup()">Gruppe erstellen</button>
-      </div>
-    `);
-  },
-
-  async createGroup() {
-    const name = $('#group-name').value.trim();
-    if (!name) { $('#group-error').textContent = 'Name eingeben.'; return; }
-    const g = { id: uid(), name, created: nowISO() };
-    state.groups.push(g);
-    await putFile(state.libraryFull, 'groups.json', JSON.stringify(state.groups, null, 1), 'Gruppe: ' + name);
-    App.closeModal();
-    location.hash = '#/gruppe/' + g.id;
-    App.render();
-  },
-
   setBusy(b) {
     state.aiBusy = b;
     for (const id of ['btn-ai-go', 'btn-ai-revise', 'btn-ai-new', 'btn-ai-photo', 'btn-ai-photo-go', 'btn-plan-regen-all']) {
@@ -1032,8 +1002,6 @@ window.App = {
     if (!state.isOwner) { alert('Nur der Besitzer kann Rezepte mit der KI erstellen/überarbeiten.'); return; }
     if (state.aiBusy) return;
     const existing = existingId ? state.recipes.find(r => r.id === existingId) : null;
-    const groupOptions = ['<option value="">Bibliothek</option>']
-      .concat(state.groups.map(g => `<option value="${g.id}" ${existing && existing.group === g.id ? 'selected' : ''}>${esc(g.name)}</option>`)).join('');
     App.openModal(`
       <h3>${existing ? 'Rezept mit KI überarbeiten' : 'Neues Rezept mit KI'}</h3>
       <div class="field">
@@ -1042,7 +1010,6 @@ window.App = {
       </div>
       <div class="field"><label>Kategorie</label>
         <select id="ai-category">${CATEGORIES.filter(c => c !== 'Alle').map(c => `<option ${existing && existing.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
-      <div class="field"><label>Ziel</label><select id="ai-group">${groupOptions}</select></div>
       <div id="ai-status" class="status"></div>
       <div id="ai-error" class="error"></div>
       <div class="actions">
@@ -1057,7 +1024,6 @@ window.App = {
     const wish = $('#ai-wish').value.trim();
     if (!wish) { $('#ai-error').textContent = 'Bitte Wunsch eingeben.'; return; }
     const category = $('#ai-category').value;
-    const group = $('#ai-group').value || '';
     const device = deviceById(state.device);
     $('#ai-error').textContent = '';
     $('#ai-status').innerHTML = '<span class="spinner"></span>Skill wird geladen …';
@@ -1080,7 +1046,7 @@ window.App = {
       const v = splitVariants(markdown, device.id);
       const recipe = {
         id: existingId || null, title: extractTitle(v.markdown), category, device: v.device,
-        group, created: existingId ? state.recipes.find(r => r.id === existingId).created : nowISO(),
+        created: existingId ? state.recipes.find(r => r.id === existingId).created : nowISO(),
         variants: v.variants, markdown: v.markdown,
       };
 
@@ -1181,7 +1147,6 @@ window.App = {
       const v = splitVariants(markdown, device.id);
       const recipe = {
         id: null, title: extractTitle(v.markdown), category, device: v.device,
-        group: state.route.name === 'gruppe' ? state.route.a : '',
         created: nowISO(), variants: v.variants, markdown: v.markdown,
       };
 
@@ -1461,13 +1426,8 @@ window.App = {
     const r = state.route;
     if (r.name === 'start') {
       // Startseite wird bereits in viewMain() gerendert
-    } else if (r.name === 'gruppe' && r.a) {
-      if (r.b) App.showRecipeDetail(r.b);
-      else App.renderList();
     } else if (r.name === 'bibliothek' && r.a) {
       App.showRecipeDetail(r.a);
-    } else if (r.name === 'gruppen') {
-      App.renderList();
     } else {
       App.renderList();
     }
@@ -1486,11 +1446,6 @@ function renderMarkdown(md) {
 /* ---------------- Views ---------------- */
 function viewShell() {
   const r = state.route;
-  const groupsNav = state.groups.map(g => `
-    <button class="nav-item ${r.name === 'gruppe' && r.a === g.id ? 'active' : ''}" onclick="location.hash='#/gruppe/${g.id}'">
-      👥 ${esc(g.name)}
-    </button>`).join('');
-  const newGroupBtn = state.isOwner ? `<button class="btn small" style="margin-top:8px" onclick="App.openGroupModal()">+ Neue Gruppe</button>` : '';
   /* Auf der Startseite keine Kategorie-/Geräte-Filter in der Sidebar:
      Der Absprung zu den Rezepten erfolgt unten über die großen Knöpfe. */
   const filterNav = r.name === 'start' ? '' : `      <h3>Kategorie</h3>
@@ -1523,10 +1478,7 @@ function viewShell() {
       <div class="side-badges">${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}</div>
       <button class="nav-item ${r.name === 'start' ? 'active' : ''}" onclick="App.nav('start')">🏠 Start</button>
       <h3>Bibliothek</h3>
-      <button class="nav-item ${r.name === 'bibliothek' ? 'active' : ''}" onclick="App.nav('bibliothek')">📖 Bibliothek (${state.recipes.filter(x => !x.group).length})</button>
-      <h3>Gruppen</h3>
-      ${groupsNav || '<div class="hint">Keine Gruppen.</div>'}
-      ${newGroupBtn}
+      <button class="nav-item ${r.name === 'bibliothek' ? 'active' : ''}" onclick="App.nav('bibliothek')">📖 Bibliothek (${state.recipes.length})</button>
       ${filterNav}
       ${accountHtml}
     </div>
@@ -1570,7 +1522,7 @@ function viewStart() {
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
-  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v3'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v4'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
   return `
     ${headerHtml}
     ${postHtml}
@@ -1595,25 +1547,6 @@ function viewMain() {
       <br><br><button class="btn primary" onclick="localStorage.removeItem('rb_lib_cache_v1');location.reload()">🔄 Cache leeren &amp; erneut versuchen</button></div>`;
   }
   if (r.name === 'start') return viewStart();
-  if (r.name === 'gruppen') {
-    if (!state.groups.length) return '<div class="empty">Keine Gruppen.</div>';
-    return `<h2>Gruppen</h2><div class="recipe-list">` + state.groups.map(g => `
-      <div class="card" onclick="location.hash='#/gruppe/${g.id}'">
-        <div class="title">👥 ${esc(g.name)}</div>
-      </div>`).join('') + '</div>';
-  }
-  if (r.name === 'gruppe') {
-    const g = state.groups.find(x => x.id === r.a);
-    const aiBtn = state.isOwner ? `<button class="btn primary small" id="btn-ai-new" ${state.aiBusy ? 'disabled' : ''} onclick="App.openAI(null)">✨ Neues Rezept mit KI</button>` : '';
-    const photoBtn = state.isOwner ? ` <button class="btn small" id="btn-ai-photo" ${state.aiBusy ? 'disabled' : ''} onclick="App.openPhotoAI()">📷 Foto-Rezept</button>` : '';
-    return `
-      <div class="toolbar no-print">
-        <h2 style="margin:0;flex:1">Gruppe: ${esc(g ? g.name : '')}</h2>
-        ${aiBtn}${photoBtn}
-      </div>
-      ${toolbarHtml()}
-      <div class="recipe-list" id="recipe-list"></div>`;
-  }
   const aiBtn = state.isOwner ? `<button class="btn primary small" id="btn-ai-new" ${state.aiBusy ? 'disabled' : ''} onclick="App.openAI(null)">✨ Neues Rezept mit KI</button>` : '';
   const photoBtn = state.isOwner ? ` <button class="btn small" id="btn-ai-photo" ${state.aiBusy ? 'disabled' : ''} onclick="App.openPhotoAI()">📷 Foto-Rezept</button>` : '';
   return `
