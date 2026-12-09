@@ -1570,7 +1570,10 @@ function viewStart() {
       ${state.isOwner && state.postBusy ? '<div class="hint" style="margin-top:10px">✨ Neue Monats-Posts (aktueller + die nächsten 2 Monate) werden gerade mit der KI erstellt …</div>' : ''}
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
+  /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v1'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
   return `
+    ${headerHtml}
     ${postHtml}
     <h2 style="margin:30px 0 14px">Hier findest du mehr Rezepte</h2>
     <div class="cat-grid">

@@ -215,3 +215,7 @@ input, select, textarea { font: inherit; }
 /* ---------- Rezept-Foto (Detailansicht + Listen-Thumbnail) ---------- */
 .recipe-img { width: 100%; max-height: 380px; object-fit: cover; border-radius: 12px; margin: 0 0 14px; display: block; background: #eee; box-shadow: 0 4px 18px rgba(0,0,0,.10); }
 .card-thumb { width: 100%; height: 120px; object-fit: cover; border-radius: 8px; background: #eee; }
+
+/* ---------- Startseite: schmales horizontales Header-Banner ---------- */
+.start-header { display: block; width: 100%; height: clamp(80px, 16vw, 170px); object-fit: cover; object-position: center 60%; border-radius: 14px; margin: 0 0 18px; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+@media (max-width: 760px) { .start-header { height: clamp(64px, 22vw, 110px); margin-bottom: 14px; } }
