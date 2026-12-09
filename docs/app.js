@@ -1522,7 +1522,7 @@ function viewStart() {
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
-  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v4'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
   return `
     ${headerHtml}
     ${postHtml}
