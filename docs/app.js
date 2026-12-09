@@ -1510,19 +1510,17 @@ function viewShell() {
         ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
       </div>
 `;
+  /* Topbar-Elemente sitzen in der linken Menü-Spalte: Logo+Badges oben, Konto unten */
+  const accountHtml = state.user
+    ? `<div class="side-account"><span class="user">${esc(state.user.login)}</span>
+       <button class="btn small" onclick="App.openSettings()" title="Einstellungen">⚙️</button>
+       <button class="btn small desktop-only" onclick="App.logout()">Abmelden</button></div>`
+    : `<div class="side-account"><button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button></div>`;
   return `
-  <div class="topbar no-print">
-    <span class="logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
-    ${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}
-    <span class="spacer"></span>
-    ${state.user
-      ? `<span class="user">${esc(state.user.login)}</span>
-         <button class="btn small" onclick="App.openSettings()">⚙️</button>
-         <button class="btn small desktop-only" onclick="App.logout()">Abmelden</button>`
-      : `<button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button>`}
-  </div>
   <div class="layout">
     <div class="sidebar no-print">
+      <span class="logo side-logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
+      <div class="side-badges">${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}</div>
       <button class="nav-item ${r.name === 'start' ? 'active' : ''}" onclick="App.nav('start')">🏠 Start</button>
       <h3>Bibliothek</h3>
       <button class="nav-item ${r.name === 'bibliothek' ? 'active' : ''}" onclick="App.nav('bibliothek')">📖 Bibliothek (${state.recipes.filter(x => !x.group).length})</button>
@@ -1530,6 +1528,7 @@ function viewShell() {
       ${groupsNav || '<div class="hint">Keine Gruppen.</div>'}
       ${newGroupBtn}
       ${filterNav}
+      ${accountHtml}
     </div>
     <div class="main" id="main">${viewMain()}</div>
   </div>`;
@@ -1571,7 +1570,7 @@ function viewStart() {
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
-  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v2'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v3'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
   return `
     ${headerHtml}
     ${postHtml}
