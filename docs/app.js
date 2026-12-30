@@ -1533,15 +1533,16 @@ function viewStart() {
       ${r.image ? `<img class="hl-thumb" src="${esc(rawUrl(r.image, r.updated))}" alt="" loading="lazy" onerror="imgRetry(this)">` : '<div class="hl-thumb hl-noimg">🍽️</div>'}
       <div class="hl-body"><div class="hl-title">${state.favorites.has(r.id) ? '★ ' : ''}${esc(r.title)}</div><span class="badge">${esc(r.category)}</span></div>
     </div>`).join('')}</div>` : '';
+  /* Reihenfolge Startseite: Header -> Highlights -> Kategorien -> Monats-Post */
   return `
     ${headerHtml}
     ${highlightHtml}
-    ${postHtml}
-    <h2 style="margin:30px 0 14px">Hier findest du mehr Rezepte</h2>
+    <h2 style="margin:26px 0 14px">Hier findest du mehr Rezepte</h2>
     <div class="cat-grid">
       ${cats.map(c => `<button class="cat-btn" onclick="App.filterByCategory('${esc(c)}')"><span class="emoji">${CAT_EMOJI[c] || '🍴'}</span><span>${esc(c)}</span></button>`).join('')}
       <button class="cat-btn all" onclick="App.nav('bibliothek')"><span class="emoji">📚</span><span>Alle Rezepte</span></button>
-    </div>`;
+    </div>
+    ${postHtml}`;
 }
 
 function viewMain() {
