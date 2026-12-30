@@ -864,6 +864,7 @@ window.App = {
         <button class="btn small" onclick="App.toggleFav('${esc(r.id)}')">${r.favorite ? '★ Favorit' : '☆ Favorit'}</button>
         <button class="btn small" onclick="App.printRecipe()">Als PDF drucken</button>
         <button class="btn small" onclick="App.copyText('${esc(r.id)}')">📋 Text kopieren</button>
+        <button class="btn small" onclick="App.shareRecipe('${esc(r.id)}')" title="Rezept-Link teilen">📤 Teilen</button>
         ${ownerButtons}
       </div>
       <div class="seg no-print" style="max-width:460px;margin-bottom:12px">
@@ -1415,6 +1416,23 @@ window.App = {
       alert('Rezepttext kopiert – in Cookidoo („Meine Kreationen“ → „+“ → „Neues Rezept“) einfügen.');
     } catch (e) {
       alert('Kopieren nicht möglich: ' + e.message);
+    }
+  },
+
+  /* 📤 Teilen: Web-Share-API (mobil) – Fallback: Link in die Zwischenablage */
+  async shareRecipe(id) {
+    const r = state.recipes.find(x => x.id === id);
+    if (!r) return;
+    const url = location.origin + location.pathname + '#/bibliothek/' + id;
+    if (navigator.share) {
+      try { await navigator.share({ title: r.title + ' – Maltes Kook Kist', text: 'Schau dir dieses Rezept an: ' + r.title, url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; /* abgebrochen */ }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      alert('Link in die Zwischenablage kopiert:\n' + url);
+    } catch (e) {
+      prompt('Link kopieren:', url);
     }
   },
   openModal(html) { $('#modal-root').innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this)App.closeModal()"><div class="modal">${html}</div></div>`; },
