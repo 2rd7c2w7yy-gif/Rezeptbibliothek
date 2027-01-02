@@ -1490,7 +1490,7 @@ function viewShell() {
        <button class="btn small desktop-only" onclick="App.logout()">Abmelden</button></div>`
     : `<div class="side-account"><button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button></div>`;
   return `
-  <div class="layout">
+  <div class="layout${r.name === 'start' ? ' on-start' : ''}">
     <div class="sidebar no-print">
       <span class="logo side-logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
       <div class="side-badges">${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}</div>

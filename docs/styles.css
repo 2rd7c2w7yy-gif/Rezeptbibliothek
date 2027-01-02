@@ -148,6 +148,9 @@ input, select, textarea { font: inherit; }
 @media (max-width: 760px) {
   .layout { flex-direction: column; }
   .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); position: static; height: auto; overflow: visible; }
+  /* Startseite: nichts oberhalb des Header-Banners – Sidebar mobil ausblenden */
+  .layout.on-start .sidebar { display: none; }
+  .layout.on-start .main { padding-top: 12px; }
 }
 
 /* ---------- Startseite: Rezept des Monats ---------- */
