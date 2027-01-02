@@ -14,7 +14,7 @@ const GH_API_VERSION = '2022-11-28';
 const APP_REPO = '2rd7c2w7yy-gif/Rezeptbibliothek';
 const LIBRARY_REPO = 'rezeptbibliothek-bibliothek'; // öffentlich!
 
-const CATEGORIES = ['Alle', 'Suppen', 'Hauptgerichte', 'Desserts', 'Backen', 'Getränke', 'Saucen & Dips'];
+const CATEGORIES = ['Alle', 'Suppen und Saucen', 'Hauptgerichte', 'Desserts', 'Backen', 'Getränke', 'Saucen & Dips'];
 const DEVICES = [
   { id: 'free', label: 'Freies Kochen', short: 'Frei',
     prompt: 'Gerät: Freies Kochen (Herd, Topf, Pfanne – kein elektrisches Küchengerät). Formuliere alle Zubereitungsschritte als normale Herd-/Topf-Schritte ohne Gerät.' },
@@ -62,7 +62,7 @@ const MONTHS_DE = ['Januar','Februar','März','April','Mai','Juni','Juli','Augus
 const fmtMonth = ym => { const p = String(ym || '').split('-'); const mi = parseInt(p[1], 10) - 1; return mi >= 0 && mi < 12 ? MONTHS_DE[mi] + (p[0] ? ' ' + p[0] : '') : String(ym || ''); };
 const currentYearMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const wordCount = t => (String(t || '').trim().match(/\S+/g) || []).length;
-const CAT_EMOJI = { 'Suppen': '🍲', 'Saucen & Dips': '🥫', 'Hauptgerichte': '🍛', 'Desserts': '🍰', 'Backen': '🥖', 'Getränke': '🥤' };
+const CAT_EMOJI = { 'Suppen und Saucen': '🍲', 'Saucen & Dips': '🥫', 'Hauptgerichte': '🍛', 'Desserts': '🍰', 'Backen': '🥖', 'Getränke': '🥤' };
 
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -868,7 +868,6 @@ window.App = {
         <button class="btn small danger" onclick="App.deleteRecipe('${esc(r.id)}')">Löschen</button>` : '';
     main.innerHTML = `
       <div class="no-print detail-head">
-        <button class="btn small" onclick="location.hash='${base}'">← Zurück</button>
         <h2>${r.favorite ? '★ ' : ''}${esc(r.title)}</h2>
         <button class="btn small" onclick="App.toggleFav('${esc(r.id)}')">${r.favorite ? '★ Favorit' : '☆ Favorit'}</button>
         <button class="btn small" onclick="App.printRecipe()">Als PDF drucken</button>

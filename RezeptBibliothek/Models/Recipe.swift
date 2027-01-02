@@ -75,7 +75,7 @@ enum CookingDevice: String, CaseIterable, Identifiable, Codable, Sendable {
 
 enum RecipeCategory: String, CaseIterable, Identifiable {
     case all = "Alle"
-    case soup = "Suppen"
+    case soup = "Suppen und Saucen"
     case main = "Hauptgerichte"
     case dessert = "Desserts"
     case baking = "Backen"
