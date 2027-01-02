@@ -14,7 +14,7 @@ const GH_API_VERSION = '2022-11-28';
 const APP_REPO = '2rd7c2w7yy-gif/Rezeptbibliothek';
 const LIBRARY_REPO = 'rezeptbibliothek-bibliothek'; // öffentlich!
 
-const CATEGORIES = ['Alle', 'Suppen', 'Hauptgerichte', 'Desserts', 'Backen', 'Getränke'];
+const CATEGORIES = ['Alle', 'Suppen', 'Hauptgerichte', 'Desserts', 'Backen', 'Getränke', 'Saucen & Dips'];
 const DEVICES = [
   { id: 'free', label: 'Freies Kochen', short: 'Frei',
     prompt: 'Gerät: Freies Kochen (Herd, Topf, Pfanne – kein elektrisches Küchengerät). Formuliere alle Zubereitungsschritte als normale Herd-/Topf-Schritte ohne Gerät.' },
@@ -62,7 +62,7 @@ const MONTHS_DE = ['Januar','Februar','März','April','Mai','Juni','Juli','Augus
 const fmtMonth = ym => { const p = String(ym || '').split('-'); const mi = parseInt(p[1], 10) - 1; return mi >= 0 && mi < 12 ? MONTHS_DE[mi] + (p[0] ? ' ' + p[0] : '') : String(ym || ''); };
 const currentYearMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const wordCount = t => (String(t || '').trim().match(/\S+/g) || []).length;
-const CAT_EMOJI = { 'Suppen': '🍲', 'Hauptgerichte': '🍛', 'Desserts': '🍰', 'Backen': '🥖', 'Getränke': '🥤' };
+const CAT_EMOJI = { 'Suppen': '🍲', 'Saucen & Dips': '🥫', 'Hauptgerichte': '🍛', 'Desserts': '🍰', 'Backen': '🥖', 'Getränke': '🥤' };
 
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -683,12 +683,21 @@ window.postImgError = img => {
 /* Rezeptfotos: direkt nach dem Upload kann raw.githubusercontent.com kurz 404/stale liefern –
    einmal mit frischem Cache-Buster retryen, erst danach ausblenden */
 window.imgRetry = img => {
-  if (!img.dataset.retry) {
-    img.dataset.retry = '1';
+  /* raw.githubusercontent.com kann ein frisch hochgeladenes Bild kurz mit 404 ausliefern:
+     deshalb 3 Retries mit wachsenden Abstaenden (1,5s / 5s / 12s) - erst danach Platzhalter
+     (nie ein kaputtes Bild-Symbol, nie dauerhaft ausgeblendet). */
+  const n = parseInt(img.dataset.retry || '0', 10);
+  if (n < 3) {
+    img.dataset.retry = String(n + 1);
     const base = (img.getAttribute('src') || '').split('?')[0];
-    setTimeout(() => { img.src = base + '?v=retry' + Date.now(); }, 1500);
-  } else {
-    img.style.display = 'none';
+    setTimeout(() => { img.src = base + '?v=retry' + n + '_' + Date.now(); }, [1500, 5000, 12000][n]);
+    return;
+  }
+  img.style.display = 'none';
+  if (!img.dataset.ph) {
+    img.dataset.ph = '1';
+    const cls = img.classList.contains('hl-thumb') ? 'hl-thumb hl-noimg' : img.classList.contains('card-thumb') ? 'card-thumb' : 'recipe-img';
+    img.insertAdjacentHTML('afterend', '<div class="' + cls + '" style="display:flex;align-items:center;justify-content:center;font-size:28px;background:#eee">🍽️</div>');
   }
 };
 
