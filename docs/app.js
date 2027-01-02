@@ -859,7 +859,7 @@ window.App = {
 
   showRecipeDetail(id) {
     const r = state.recipes.find(x => x.id === id);
-    const main = $('#main');
+    const main = $('#view') || $('#main');
     if (!r) { main.innerHTML = '<div class="empty">Rezept nicht gefunden.</div>'; return; }
     const base = '#/bibliothek';
     const ownerButtons = state.isOwner ? `
@@ -1486,7 +1486,7 @@ function viewShell() {
         ${accountHtml}
       </div>
       ${headerHtml}
-      ${viewMain()}
+      <div id="view">${viewMain()}</div>
     </div>
   </div>`;
 }
