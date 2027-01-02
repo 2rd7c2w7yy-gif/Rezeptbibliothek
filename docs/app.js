@@ -1495,8 +1495,6 @@ function viewShell() {
       <span class="logo side-logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
       <div class="side-badges">${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}</div>
       <button class="nav-item ${r.name === 'start' ? 'active' : ''}" onclick="App.nav('start')">🏠 Start</button>
-      <h3>Bibliothek</h3>
-      <button class="nav-item ${r.name === 'bibliothek' ? 'active' : ''}" onclick="App.nav('bibliothek')">📖 Bibliothek (${state.recipes.length})</button>
       ${filterNav}
       ${accountHtml}
     </div>
