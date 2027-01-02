@@ -1463,42 +1463,23 @@ function renderMarkdown(md) {
 
 /* ---------------- Views ---------------- */
 function viewShell() {
-  const r = state.route;
-  /* Auf der Startseite keine Kategorie-/Geräte-Filter in der Sidebar:
-     Der Absprung zu den Rezepten erfolgt unten über die großen Knöpfe. */
-  const filterNav = r.name === 'start' ? '' : `      <h3>Kategorie</h3>
-      <select class="side-select mobile-only" onchange="App.setFilter('category', this.value)">
-        ${CATEGORIES.map(c => `<option value="${esc(c)}" ${state.filter.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-      </select>
-      <div class="desktop-only">
-        ${CATEGORIES.map(c => `<button class="nav-item ${state.filter.category === c ? 'active' : ''}" onclick="App.setFilter('category', '${esc(c)}')">${esc(c)}</button>`).join('')}
-      </div>
-      <h3>Gerät</h3>
-      <select class="side-select mobile-only" onchange="App.setFilter('device', this.value)">
-        <option value="Alle" ${state.filter.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
-        ${DEVICES.map(d => `<option value="${d.id}" ${state.filter.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
-      </select>
-      <div class="desktop-only">
-        <button class="nav-item ${state.filter.device === 'Alle' ? 'active' : ''}" onclick="App.setFilter('device', 'Alle')">Alle Geräte</button>
-        ${DEVICES.map(d => `<button class="nav-item ${state.filter.device === d.id ? 'active' : ''}" onclick="App.setFilter('device', '${d.id}')">${esc(d.label)}</button>`).join('')}
-      </div>
-`;
-  /* Topbar-Elemente sitzen in der linken Menü-Spalte: Logo+Badges oben, Konto unten */
+  /* Keine Sidebar mehr: Banner oben auf JEDER Seite, Klick darauf = Home (Startseite) */
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" title="Zur Startseite" style="cursor:pointer" onclick="App.nav('start')" onerror="this.style.display='none'">`;
   const accountHtml = state.user
-    ? `<div class="side-account"><span class="user">${esc(state.user.login)}</span>
+    ? `<span class="user">${esc(state.user.login)}</span>
        <button class="btn small" onclick="App.openSettings()" title="Einstellungen">⚙️</button>
-       <button class="btn small desktop-only" onclick="App.logout()">Abmelden</button></div>`
-    : `<div class="side-account"><button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button></div>`;
+       <button class="btn small" onclick="App.logout()">Abmelden</button>`
+    : `<button class="btn small" onclick="App.openOwnerLogin()">🔑 Besitzer-Login</button>`;
   return `
-  <div class="layout${r.name === 'start' ? ' on-start' : ''}">
-    <div class="sidebar no-print">
-      <span class="logo side-logo" style="cursor:pointer" onclick="App.nav('start')">🧰 Maltes Kook Kist</span>
-      <div class="side-badges">${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}</div>
-      <button class="nav-item ${r.name === 'start' ? 'active' : ''}" onclick="App.nav('start')">🏠 Start</button>
-      ${filterNav}
-      ${accountHtml}
+  <div class="layout">
+    <div class="main" id="main">
+      <div class="topline no-print">
+        ${state.isOwner ? '<span class="badge">Besitzer</span>' : '<span class="badge">öffentlich · nur Lesen</span>'}
+        ${accountHtml}
+      </div>
+      ${headerHtml}
+      ${viewMain()}
     </div>
-    <div class="main" id="main">${viewMain()}</div>
   </div>`;
 }
 
@@ -1538,7 +1519,6 @@ function viewStart() {
     </div>` : `<div class="empty">✨ Der erste Monats-Post wird erstellt, sobald der Besitzer die Seite öffnet …</div>`;
   const cats = CATEGORIES.filter(c => c !== 'Alle');
   /* schmales horizontales Header-Foto mit App-Namen (liegt im Bibliotheks-Repo: images/header.jpg) */
-  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" onerror="this.style.display='none'">`;
   /* Highlight-Rezepte: 3 Kacheln, bei jedem Aufruf neue Zufallsauswahl aus den Favoriten (Rest ggf. aus allen Rezepten) */
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
   const favs = state.recipes.filter(r => state.favorites.has(r.id));
@@ -1551,7 +1531,6 @@ function viewStart() {
     </div>`).join('')}</div>` : '';
   /* Reihenfolge Startseite: Header -> Highlights -> Kategorien -> Monats-Post */
   return `
-    ${headerHtml}
     ${highlightHtml}
     <h2 style="margin:26px 0 14px">Hier findest du mehr Rezepte</h2>
     <div class="cat-grid">
@@ -1594,6 +1573,13 @@ function toolbarHtml() {
   return `
   <div class="toolbar no-print">
     <input type="search" placeholder="Suchen …" value="${esc(f.q)}" oninput="App.setFilter('q', this.value)">
+    <select class="tb-select" onchange="App.setFilter('category', this.value)">
+      ${CATEGORIES.map(c => `<option value="${esc(c)}" ${f.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+    </select>
+    <select class="tb-select" onchange="App.setFilter('device', this.value)">
+      <option value="Alle" ${f.device === 'Alle' ? 'selected' : ''}>Alle Geräte</option>
+      ${DEVICES.map(d => `<option value="${d.id}" ${f.device === d.id ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
+    </select>
     ${chips.join('')}
   </div>`;
 }
