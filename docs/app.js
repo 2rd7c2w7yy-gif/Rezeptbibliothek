@@ -696,7 +696,7 @@ window.imgRetry = img => {
   img.style.display = 'none';
   if (!img.dataset.ph) {
     img.dataset.ph = '1';
-    const cls = img.classList.contains('hl-thumb') ? 'hl-thumb hl-noimg' : img.classList.contains('card-thumb') ? 'card-thumb' : 'recipe-img';
+    const cls = img.classList.contains('start-header') ? 'start-header ph' : img.classList.contains('hl-thumb') ? 'hl-thumb hl-noimg' : img.classList.contains('card-thumb') ? 'card-thumb' : 'recipe-img';
     img.insertAdjacentHTML('afterend', '<div class="' + cls + '" style="display:flex;align-items:center;justify-content:center;font-size:28px;background:#eee">🍽️</div>');
   }
 };
@@ -1472,7 +1472,7 @@ function renderMarkdown(md) {
 /* ---------------- Views ---------------- */
 function viewShell() {
   /* Keine Sidebar mehr: Banner oben auf JEDER Seite, Klick darauf = Home (Startseite) */
-  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" title="Zur Startseite" style="cursor:pointer" onclick="App.nav('start')" onerror="this.style.display='none'">`;
+  const headerHtml = `<img class="start-header" src="${esc(rawUrl('images/header.jpg', 'v5'))}" alt="Maltes Kook Kist" title="Zur Startseite" style="cursor:pointer" onclick="App.nav('start')" onerror="imgRetry(this)">`;
   const accountHtml = state.user
     ? `<span class="user">${esc(state.user.login)}</span>
        <button class="btn small" onclick="App.openSettings()" title="Einstellungen">⚙️</button>

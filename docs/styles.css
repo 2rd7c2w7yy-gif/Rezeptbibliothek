@@ -215,3 +215,6 @@ input, select, textarea { font: inherit; }
 @media (max-width: 760px) { .hl-grid { gap: 8px; } .hl-card { padding: 6px 8px; gap: 8px; } .hl-thumb { width: 42px; height: 42px; } .hl-title { font-size: 12px; } }
 
 .tb-select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 13px; }
+
+/* Banner-Platzhalter (nur wenn das Bild wirklich nicht lädt): nie leer, klickbar */
+.start-header.ph { display: flex; align-items: center; justify-content: center; font-size: 30px; color: #fff; background: linear-gradient(135deg, #8a5a2b 0%, #4a2f16 100%); cursor: pointer; }
